@@ -31,7 +31,11 @@ WIRE_NAMES = ("wire_a", "wire_b", "wire_c", "wire_d")
 SIZE = 28
 PIXELS = SIZE * SIZE
 CLASSES = 10
-COORDINATE_BITS = 4
+
+
+def coordinate_bits(size):
+    """Bits needed to address every position exactly (28 needs 5, not 4)."""
+    return max(1, (size - 1).bit_length())
 
 
 def coordinate_channels(size, device):
@@ -41,10 +45,11 @@ def coordinate_channels(size, device):
     input carries no spatial information (a blank canvas, or iid noise), so
     the model's output is identical everywhere and cannot place a digit.
     """
+    bits = coordinate_bits(size)
     rows = torch.arange(size, device=device).view(size, 1).expand(size, size)
     columns = torch.arange(size, device=device).view(1, size).expand(size, size)
     channels = []
-    for bit in range(COORDINATE_BITS):
+    for bit in range(bits):
         channels.append(((rows >> bit) & 1).float())
         channels.append(((columns >> bit) & 1).float())
     return torch.stack(channels, dim=0).unsqueeze(0)
@@ -331,7 +336,12 @@ def build_input(bits, mask, labels):
 
 def input_channels(args):
     """Image, mask/level, class one-hot, coordinates, plus self-condition."""
-    return 2 + CLASSES + 2 * COORDINATE_BITS + (1 if args.task == "denoise" else 0)
+    return (
+        2
+        + CLASSES
+        + 2 * coordinate_bits(args.size)
+        + (1 if args.task == "denoise" else 0)
+    )
 
 
 def build_conv_input(bits, mask, labels):
