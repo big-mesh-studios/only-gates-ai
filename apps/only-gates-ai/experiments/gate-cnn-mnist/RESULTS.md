@@ -935,6 +935,42 @@ noise**, not a distribution. Within-class diversity is essentially absent,
 which is what a mean-seeking loss implies by construction and why judge
 agreement saturates around 18–23%.
 
+### What does work: completion from a sparse sketch
+
+The same completion model is genuinely useful if the task is framed as "given
+this drawing, what should the clean digit be?" rather than "these pixels are
+ink, guess the rest". Comparing seed formulations on a half-drawn digit:
+
+| Seed mask | Ink IoU |
+| --- | --- |
+| ink only | 42.12% |
+| ink + 35% of blanks | 49.21% |
+| random half | 48.35% |
+| **fully known (the drawing *is* the image)** | **57.14%** |
+
+The model trained on masks that were mostly known blanks, and over-inks badly
+without them. With the mask fully known and guesses committed additively
+(a prediction may add ink but never erase a drawn pixel), seeding 30% of a
+digit's ink gives:
+
+| | Value |
+| --- | --- |
+| seed alone | 30.0% IoU |
+| after completion | **39.7% IoU** |
+| added ink correct | **90–92%** |
+| seed pixels erased | **0** |
+
+Two failure modes worth recording. Re-thresholding the whole canvas every
+pass collapses the image to 5.6% IoU, so only unseen pixels may be committed.
+And a *dense* seed is worse than no model at all: from the left 60% of a digit
+the model adds ink at 0% precision and full-image IoU falls from 72.8% to
+65.9%, because there is nothing left to infer and the conditional mean only
+blurs. Completion helps when there is genuine uncertainty, not when the
+drawing is nearly complete.
+
+That is the shipped "Digit completion" tab: pick the digit, sketch about a
+third of it, and the circuit adds the rest in a second colour.
+
 ### Why it fails
 
 Four levers were tested and none of them moved generation: corruption model

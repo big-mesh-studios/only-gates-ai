@@ -10,6 +10,7 @@ import { createOnlyGatesAI, type OnlyGatesAI } from "@only-gates-ai/core";
 import type { ForestLabelSource } from "@only-gates-ai/compiler";
 
 import CompileDialog from "./components/CompileDialog";
+import CompletionPanel from "./components/CompletionPanel";
 import DrawingPad from "./components/DrawingPad";
 import DigitsPanel from "./components/DigitsPanel";
 import IntegerGptPanel from "./components/IntegerGptPanel";
@@ -106,7 +107,14 @@ export default function App() {
   const [instance, setInstance] = createSignal<OnlyGatesAI | null>(null);
 
   const [activeTab, setActiveTab] = createSignal<
-    "symbols" | "digits" | "language" | "integer" | "luau" | "luau-qa" | "masked"
+    | "symbols"
+    | "digits"
+    | "complete"
+    | "language"
+    | "integer"
+    | "luau"
+    | "luau-qa"
+    | "masked"
   >("symbols");
   const [mode, setMode] = createSignal<"train" | "test">("train");
   const [inferenceMode, setInferenceMode] = createSignal<InferenceMode>("hard");
@@ -1005,6 +1013,15 @@ export default function App() {
         <button
           type="button"
           role="tab"
+          aria-selected={activeTab() === "complete" ? "true" : "false"}
+          class={{ active: activeTab() === "complete" }}
+          onClick={() => setActiveTab("complete")}
+        >
+          Digit completion
+        </button>
+        <button
+          type="button"
+          role="tab"
           aria-selected={activeTab() === "language" ? "true" : "false"}
           class={{ active: activeTab() === "language" }}
           onClick={() => setActiveTab("language")}
@@ -1218,6 +1235,10 @@ export default function App() {
         <DigitsPanel />
       </div>
 
+      <div class="tab-panel" hidden={activeTab() !== "complete"}>
+        <CompletionPanel />
+      </div>
+
       <div class="tab-panel" hidden={activeTab() !== "language"}>
         <LanguageModelPanel />
       </div>
@@ -1254,18 +1275,35 @@ export default function App() {
                         <Show
                           when={activeTab() === "digits"}
                           fallback={
-                            <>
+                            <Show
+                              when={activeTab() === "complete"}
+                              fallback={
+                                <>
+                                  <span>
+                                    Word vectors: a Word2Bits subset (Apache-2.0).
+                                    Autocomplete trains with floats and predicts
+                                    with popcount and Q15 fixed-point softmax.
+                                  </span>
+                                  <span>
+                                    Q&A mode retrieves the trained answer closest
+                                    to your question. Nothing is uploaded;
+                                    everything stays in this browser tab.
+                                  </span>
+                                </>
+                              }
+                            >
                               <span>
-                                Word vectors: a Word2Bits subset (Apache-2.0).
-                                Autocomplete trains with floats and predicts with
-                                popcount and Q15 fixed-point softmax.
+                                Completion: one 3×3 four-input LUT rule, shared
+                                across all 784 positions, expanded to 21,952
+                                cells from a 791-byte description.
                               </span>
                               <span>
-                                Q&A mode retrieves the trained answer closest to
-                                your question. Nothing is uploaded; everything
-                                stays in this browser tab.
+                                Guesses are additive — they never erase your
+                                strokes. From 30% of a digit's ink it adds the
+                                rest at 92% precision. It cannot invent a digit
+                                from noise.
                               </span>
-                            </>
+                            </Show>
                           }
                         >
                           <span>

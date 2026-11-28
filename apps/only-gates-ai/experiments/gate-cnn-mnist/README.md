@@ -806,6 +806,12 @@ works — **72% ink IoU at half context, 78% at three quarters** — but generat
 does not: samples collapse to the class mean or to blank, and an independent
 judge recognises only 12–20% of them. See `RESULTS.md` for the full sequence.
 
+Completion does work as a demo, from a sparse sketch. Treating the drawing as
+the image (mask fully known) and committing guesses additively — never erasing
+a drawn pixel — seeding 30% of a digit's ink lifts whole-image IoU from 30.0%
+to 39.7% with added ink 92% correct. That is the shipped **Digit completion**
+tab; the rule is 791 bytes and expands to 21,952 cells at run time.
+
 Two findings are easy to reuse:
 
 - **Never report per-pixel accuracy on MNIST.** An all-blank image scores 81–84%.
