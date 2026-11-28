@@ -13,11 +13,10 @@ import {
   loadCompleter,
   type CompleterModel,
 } from "../lib/lut4Completer";
-import { digitInputFromStrokes } from "../lib/lut4Classifier";
+import { digitFrameFromStrokes, digitInputFromStrokes } from "../lib/lut4Classifier";
 import { hasInk } from "../lib/rasterizer";
 import type { Point, Strokes } from "../lib/types";
 import DrawingPad from "./DrawingPad";
-import GridPreview from "./GridPreview";
 // Content-hashed by Vite, so a stale cached bundle keeps its own rule.
 import ruleUrl from "../assets/lut4-digit-completer.json?url";
 
@@ -53,6 +52,32 @@ export default function CompletionPanel() {
   const guessed = createMemo(() => {
     const seeded = input();
     return display().map((value, index) => value && !seeded[index]);
+  });
+  // The guess is a 28×28 grid, but the canvas is drawn in stroke coordinates
+  // after bounding-box scaling and centroid centring. Map each guessed cell
+  // back through that transform so it lands on top of the user's own strokes.
+  const overlay = createMemo(() => {
+    const cells = guessed();
+    const frame = digitFrameFromStrokes(strokes());
+    if (!frame) {
+      return [];
+    }
+    const size = 1 / frame.scale;
+    const half = COMPLETER_GRID / 2;
+    const rects: { x: number; y: number; size: number }[] = [];
+    for (let index = 0; index < cells.length; index++) {
+      if (!cells[index]) {
+        continue;
+      }
+      const column = index % COMPLETER_GRID;
+      const row = (index / COMPLETER_GRID) | 0;
+      rects.push({
+        x: (column - half) / frame.scale + frame.centreX,
+        y: (row - half) / frame.scale + frame.centreY,
+        size,
+      });
+    }
+    return rects;
   });
 
   function stop(): void {
@@ -186,6 +211,8 @@ export default function CompletionPanel() {
           input={input()}
           gridSize={COMPLETER_GRID}
           color={COLOR}
+          overlay={overlay()}
+          overlayColor="rgba(255, 166, 87, 0.34)"
           disabled={loading() || loadError() !== null}
           onStrokeStart={handleStrokeStart}
           onStrokeMove={handleStrokeMove}
@@ -230,16 +257,7 @@ export default function CompletionPanel() {
               </p>
             }
           >
-            <div class="completion-view">
-              <GridPreview
-                input={input()}
-                overlay={guessed()}
-                overlayColor={GUESS_COLOR}
-                gridSize={COMPLETER_GRID}
-                color={COLOR}
-                size={220}
-                showGrid
-              />
+            <div class="completion-status">
               <div class="completion-legend">
                 <span>
                   <i
