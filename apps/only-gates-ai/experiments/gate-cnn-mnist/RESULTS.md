@@ -889,15 +889,55 @@ parameters bought 1.5 points, so capacity is not the binding constraint.
 Self-conditioning on the previous estimate (Bit-Diffusion style, 50% dropout)
 made it *worse*: recovery fell and judge agreement dropped to 11.5%.
 
+### Position and reach do not fix it
+
+The two obvious structural defects were addressed:
+
+- **No position.** A fully convolutional net is translation-equivariant, so when
+  the input carries no spatial information its output is identical at every
+  pixel. Added 5-bit x and y ramps as constant channels (4 bits is not
+  injective at 28×28: rows 16–27 alias onto 0–11, which produced the same flat
+  curve below and was fixed).
+- **No reach.** With 3×3 kernels, RF = 1 + 2·Σd, so four unit-dilation layers
+  see 9×9 while digits are ~20×20. Added per-layer dilation; d = 1,2,4,8 gives
+  RF 31 at the same cell count.
+
+Result (16 channels, 4 layers, 34,816 shared params, 40,768 cells):
+
+| Corruption | 20% | 50% | 70% | 90% |
+| --- | --- | --- | --- | --- |
+| Ink IoU | 38.81% | 38.78% | 38.75% | 38.75% |
+
+Identical at every level, which is impossible for a model that reads its
+input. The recovery curve is the diagnostic: it went *flat*. Judge agreement
+rose to 23.0% — the best of any run — but only because the class-conditional
+per-pixel mean is now position-aware and therefore mildly digit-shaped.
+
+Giving the model coordinates created a shortcut. Position is a noise-free
+predictor of the per-pixel class marginal, so the BCE optimum is "predict that
+marginal and ignore the corrupted image": cheap, and good enough to satisfy a
+loss dominated by the 81% blank prior. The model then cannot recover anything,
+which is why level 0.2 fell from 86.6% (no coordinates) to 38.8%.
+
 ### Why it fails
 
-A per-pixel Bernoulli readout, trained with a mean-seeking loss, can only
-represent the conditional mean of `p(x₀ | x_t, class)`. At high corruption
-that mean is the class prototype; the model has no mechanism to choose a
-particular digit's shape, and the whole trajectory contracts onto the
-prototype. Real diffusion escapes this because a larger model's conditional
-mean at high noise still carries shape; at 10–40k parameters this one does
-not.
+Four levers were tested and none of them moved generation: corruption model
+(XOR vs replacement), parameters (9.7k → 38k), self-conditioning, and
+position + receptive field (RF 11 → 31). A per-pixel Bernoulli readout,
+trained with a mean-seeking loss, can only represent the conditional mean of
+`p(x₀ | x_t, class)`. At high corruption that mean is the class prototype; the
+model has no mechanism to choose a particular digit's shape, and the whole
+trajectory contracts onto the prototype. Real diffusion escapes this because a
+larger model's conditional mean at high noise still carries shape; at 10–40k
+parameters this one does not.
+
+The sizing answer is therefore negative: **cells, parameters, depth and
+receptive field are not the binding constraint.** 4× parameters bought +1.5
+points, and RF 11 → 31 bought nothing once coordinates let the model ignore
+its input. The constraint is architectural — a deterministic per-pixel readout
+with a mean-seeking loss. Anything that plausibly works needs a stochastic
+latent (sample `z`, decode to 784 bits) rather than per-pixel Bernoulli
+sampling, which is a different model, not a bigger one.
 
 Generation and classification are different problems, and the gate budget that
 makes classification work is not the constraint that matters here. The
