@@ -924,7 +924,16 @@ model cannot satisfy the loss without also reading the image) restored only
 part of it: **47.2 / 42.5 / 39.6 / 37.0** at levels 0.2/0.5/0.7/0.9, judge
 22.5%. Still nearly flat. So the collapse is not purely a coordinates
 artefact; at 35k shared parameters the mean-seeking optimum dominates whatever
-the position signal does.
+the position signal does. Backing dropout off to 0.3 and sampling for 60 steps
+was worse still (level-0.2 recovery 40.8%, judge 18.0%), so forcing input use
+harder, not less, is the direction that helps.
+
+Rendering fifty samples (five per class) makes the mechanism visible: the five
+samples of a class are nearly identical, differing only by salt-and-pepper
+noise. The model produces a **per-class template plus post-hoc Bernoulli
+noise**, not a distribution. Within-class diversity is essentially absent,
+which is what a mean-seeking loss implies by construction and why judge
+agreement saturates around 18–23%.
 
 ### Why it fails
 
