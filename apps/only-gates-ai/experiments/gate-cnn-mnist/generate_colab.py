@@ -28,8 +28,26 @@ import torch.nn.functional as F
 from torchvision import datasets, transforms
 
 WIRE_NAMES = ("wire_a", "wire_b", "wire_c", "wire_d")
-PIXELS = 784
+SIZE = 28
+PIXELS = SIZE * SIZE
 CLASSES = 10
+COORDINATE_BITS = 4
+
+
+def coordinate_channels(size, device):
+    """Binary x/y ramps, so a fully convolutional net can know where it is.
+
+    Without these, every position receives an identical patch whenever the
+    input carries no spatial information (a blank canvas, or iid noise), so
+    the model's output is identical everywhere and cannot place a digit.
+    """
+    rows = torch.arange(size, device=device).view(size, 1).expand(size, size)
+    columns = torch.arange(size, device=device).view(1, size).expand(size, size)
+    channels = []
+    for bit in range(COORDINATE_BITS):
+        channels.append(((rows >> bit) & 1).float())
+        channels.append(((columns >> bit) & 1).float())
+    return torch.stack(channels, dim=0).unsqueeze(0)
 
 
 def random_logits(shape, generator):
@@ -116,12 +134,13 @@ class GateConv4(nn.Module):
     then use the same detector, so strokes can be continuous.
     """
 
-    def __init__(self, in_channels, filters, generator, kernel=3):
+    def __init__(self, in_channels, filters, generator, kernel=3, dilation=1):
         super().__init__()
         self.in_channels = in_channels
         self.filters = filters
         self.kernel = kernel
-        self.padding = kernel // 2
+        self.dilation = dilation
+        self.padding = dilation * (kernel // 2)
         fan_in = kernel * kernel * in_channels
         for name in WIRE_NAMES:
             setattr(self, name, random_logits([filters, fan_in], generator))
@@ -132,12 +151,15 @@ class GateConv4(nn.Module):
         self.pins = ()
 
     def _output_shape(self, x):
-        height = (x.shape[2] + 2 * self.padding - self.kernel) + 1
-        width = (x.shape[3] + 2 * self.padding - self.kernel) + 1
+        span = self.dilation * (self.kernel - 1) + 1
+        height = x.shape[2] + 2 * self.padding - span + 1
+        width = x.shape[3] + 2 * self.padding - span + 1
         return height, width
 
     def forward(self, x):
-        patches = F.unfold(x, self.kernel, padding=self.padding)
+        patches = F.unfold(
+            x, self.kernel, padding=self.padding, dilation=self.dilation
+        )
         wires = [
             F.softmax(getattr(self, name) / self.temperature, dim=1)
             for name in WIRE_NAMES
@@ -162,7 +184,9 @@ class GateConv4(nn.Module):
         )
 
     def hard_forward(self, x):
-        patches = F.unfold(x.float(), self.kernel, padding=self.padding)
+        patches = F.unfold(
+            x.float(), self.kernel, padding=self.padding, dilation=self.dilation
+        )
         pins = [
             patches[:, getattr(self, name).argmax(dim=1), :] for name in WIRE_NAMES
         ]
@@ -184,14 +208,20 @@ class GateConvGen(nn.Module):
     conditions every position without breaking translation equivariance.
     """
 
-    def __init__(self, channels, layers, votes, generator, extra_channels=0):
+    def __init__(self, in_channels, channels, layers, votes, generator, dilations=None):
         super().__init__()
         self.layers = nn.ModuleList()
-        previous = 2 + CLASSES + extra_channels
-        for _ in range(max(1, layers - 1)):
-            self.layers.append(GateConv4(previous, channels, generator))
+        schedule = list(dilations) if dilations else [1] * layers
+        schedule = (schedule * layers)[:layers]
+        previous = in_channels
+        for index in range(max(1, layers - 1)):
+            self.layers.append(
+                GateConv4(previous, channels, generator, dilation=schedule[index])
+            )
             previous = channels
-        self.layers.append(GateConv4(previous, votes, generator))
+        self.layers.append(
+            GateConv4(previous, votes, generator, dilation=schedule[layers - 1])
+        )
         self.output_size = PIXELS * votes
 
     def forward(self, x):
@@ -273,7 +303,7 @@ def set_temperature(model, value):
 # ---------------------------------------------------------------------------
 
 
-def load_digits(train_limit, test_limit, device):
+def load_digits(train_limit, test_limit, device, size=28):
     transform = transforms.ToTensor()
     train_set = datasets.MNIST(
         "/tmp/mnist", train=True, download=True, transform=transform
@@ -286,6 +316,8 @@ def load_digits(train_limit, test_limit, device):
         total = len(dataset) if limit <= 0 else min(limit, len(dataset))
         images = torch.stack([dataset[index][0] for index in range(total)])
         labels = torch.tensor([dataset[index][1] for index in range(total)])
+        if size != 28:
+            images = F.avg_pool2d(images, 28 // size)
         bits = (images >= 0.25).float().flatten(1)
         return bits.to(device), labels.to(device)
 
@@ -297,16 +329,22 @@ def build_input(bits, mask, labels):
     return torch.cat([bits * mask, mask, onehot], dim=1)
 
 
+def input_channels(args):
+    """Image, mask/level, class one-hot, coordinates, plus self-condition."""
+    return 2 + CLASSES + 2 * COORDINATE_BITS + (1 if args.task == "denoise" else 0)
+
+
 def build_conv_input(bits, mask, labels):
-    images = (bits * mask).view(-1, 1, 28, 28)
-    masks = mask.view(-1, 1, 28, 28)
+    images = (bits * mask).view(-1, 1, SIZE, SIZE)
+    masks = mask.view(-1, 1, SIZE, SIZE)
     onehot = (
         F.one_hot(labels, CLASSES)
         .float()
         .view(-1, CLASSES, 1, 1)
-        .expand(-1, -1, 28, 28)
+        .expand(-1, -1, SIZE, SIZE)
     )
-    return torch.cat([images, masks, onehot], dim=1)
+    coordinates = coordinate_channels(SIZE, bits.device).expand(len(bits), -1, -1, -1)
+    return torch.cat([images, masks, onehot, coordinates], dim=1)
 
 
 def model_input(args, bits, mask, labels):
@@ -322,19 +360,20 @@ def build_denoise_input(bits, level, labels, previous=None):
     than restart. That is what lets a small model sharpen the class mean into a
     particular digit instead of re-predicting the mean every step.
     """
-    images = bits.view(-1, 1, 28, 28)
-    levels = level.view(-1, 1, 1, 1).expand(-1, 1, 28, 28)
+    images = bits.view(-1, 1, SIZE, SIZE)
+    levels = level.view(-1, 1, 1, 1).expand(-1, 1, SIZE, SIZE)
     onehot = (
         F.one_hot(labels, CLASSES)
         .float()
         .view(-1, CLASSES, 1, 1)
-        .expand(-1, -1, 28, 28)
+        .expand(-1, -1, SIZE, SIZE)
     )
     if previous is None:
-        previous = torch.zeros(len(bits), 1, 28, 28, device=bits.device)
+        previous = torch.zeros(len(bits), 1, SIZE, SIZE, device=bits.device)
     else:
-        previous = previous.view(-1, 1, 28, 28)
-    return torch.cat([images, levels, onehot, previous], dim=1)
+        previous = previous.view(-1, 1, SIZE, SIZE)
+    coordinates = coordinate_channels(SIZE, bits.device).expand(len(bits), -1, -1, -1)
+    return torch.cat([images, levels, onehot, previous, coordinates], dim=1)
 
 
 def denoise_forward(model, noisy, level, labels, previous, votes, batch=None):
@@ -717,8 +756,11 @@ def train_judge(train_x, train_y, test_x, test_y, device, epochs=3):
 
 
 def judge_agreement(judge, samples, labels, device):
+    images = samples.reshape(-1, 1, SIZE, SIZE)
+    if SIZE != 28:
+        images = F.interpolate(images, size=28, mode="nearest")
     with torch.no_grad():
-        logits = judge(samples.reshape(-1, 1, 28, 28))
+        logits = judge(images)
     return (logits.argmax(dim=1) == labels).float().mean().item()
 
 
@@ -730,7 +772,7 @@ def judge_agreement(judge, samples, labels, device):
 def show(bits, label=None):
     if label is not None:
         print(f"--- generated {label} ---")
-    array = bits.detach().cpu().reshape(28, 28)
+    array = bits.detach().cpu().reshape(SIZE, SIZE)
     for row in array:
         print("".join("#" if value > 0.5 else "." for value in row))
     print(flush=True)
@@ -792,6 +834,7 @@ def export_conv(model, votes):
             {
                 "filters": layer.filters,
                 "inChannels": layer.in_channels,
+                "dilation": layer.dilation,
                 "wires": wires,
                 "tables": tables,
             }
@@ -831,6 +874,12 @@ def parse():
     )
     parser.add_argument("--conv-channels", type=int, default=8)
     parser.add_argument("--conv-layers", type=int, default=4)
+    parser.add_argument(
+        "--dilations",
+        default="",
+        help="Comma-separated dilation per conv layer, e.g. 1,2,4,8.",
+    )
+    parser.add_argument("--size", type=int, default=28)
     parser.add_argument(
         "--self-condition",
         action="store_true",
@@ -879,7 +928,10 @@ def parse():
 
 
 def main():
+    global SIZE, PIXELS
     args = parse()
+    SIZE = args.size
+    PIXELS = SIZE * SIZE
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     print(f"torch {torch.__version__} device {device}")
     seeds = (
@@ -889,9 +941,9 @@ def main():
     )
 
     (train_x, train_y), (test_x, test_y) = load_digits(
-        args.train, args.test, device
+        args.train, args.test, device, size=SIZE
     )
-    print(f"train {len(train_x)} test {len(test_x)}")
+    print(f"train {len(train_x)} test {len(test_x)} {SIZE}x{SIZE}")
 
     hidden = [int(size) for size in args.dense_hidden.split(",") if size.strip()]
     input_size = 2 * PIXELS + CLASSES
@@ -903,12 +955,16 @@ def main():
         generator = torch.Generator()
         generator.manual_seed(seed)
         if args.arch == "conv":
+            dilations = [
+                int(item) for item in args.dilations.split(",") if item.strip()
+            ]
             model = GateConvGen(
+                input_channels(args),
                 args.conv_channels,
                 args.conv_layers,
                 args.gen_k,
                 generator,
-                extra_channels=1 if args.task == "denoise" else 0,
+                dilations=dilations or None,
             ).to(device)
             cells = sum(layer.filters * PIXELS for layer in model.layers)
         else:
@@ -1018,6 +1074,8 @@ def main():
     summary = {
         "params": parameters,
         "cells": cells,
+        "size": SIZE,
+        "dilations": args.dilations,
         "genK": args.gen_k,
         "epochs": args.epochs,
         "inkWeight": args.ink_weight,
