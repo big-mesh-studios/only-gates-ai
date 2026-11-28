@@ -806,11 +806,11 @@ works — **72% ink IoU at half context, 78% at three quarters** — but generat
 does not: samples collapse to the class mean or to blank, and an independent
 judge recognises only 12–20% of them. See `RESULTS.md` for the full sequence.
 
-Completion does work as a demo, from a sparse sketch. Treating the drawing as
-the image (mask fully known) and committing guesses additively — never erasing
-a drawn pixel — seeding 30% of a digit's ink lifts whole-image IoU from 30.0%
-to 39.7% with added ink 92% correct. That is the shipped **Digit completion**
-tab; the rule is 791 bytes and expands to 21,952 cells at run time.
+Completion from a sparse sketch was measured as well: with the mask fully known
+and guesses committed additively, seeding 30% of a digit's ink lifts
+whole-image IoU from 30.0% to 39.7%. A demo tab was built on that and then
+withdrawn — the model adds only a scatter of correct pixels around the strokes,
+which moves the metric but does not read as a completed digit.
 
 Two findings are easy to reuse:
 

@@ -29,15 +29,6 @@ export interface DigitPrediction {
 export const DIGIT_GRID = 28;
 export const DIGIT_LABELS = 10;
 
-/** How drawing coordinates map onto the 28×28 grid. */
-export interface DigitFrame {
-  /** Canvas units to grid cells. */
-  readonly scale: number;
-  /** Ink centroid, in canvas units. */
-  readonly centreX: number;
-  readonly centreY: number;
-}
-
 const FRAME = 28;
 const FRAME_BOX = 20;
 const SUPERSAMPLE = 4;
@@ -103,14 +94,19 @@ export function predictDigit(
 }
 
 /**
- * The scale and centre that `digitInputFromStrokes` applies. Exposed so a
- * caller can map grid cells back onto the drawing canvas — the completion tab
- * draws the circuit's guessed pixels over the strokes it was given.
+ * Turns strokes into the 28×28 binary grid the circuit was trained on,
+ * following MNIST's preprocessing: scale the bounding box to 20×20 and centre
+ * by centre of mass in a 28×28 frame. The circuit reads all 784 pixels, which
+ * keeps the loops and holes that 2×2 pooling used to close (digit 8 in
+ * particular).
  */
-export function digitFrameFromStrokes(strokes: Strokes): DigitFrame | null {
+export function digitInputFromStrokes(strokes: Strokes): boolean[] {
+  const output: boolean[] = new Array<boolean>(DIGIT_GRID * DIGIT_GRID).fill(
+    false,
+  );
   const points = flattenStrokes(strokes);
   if (points.length === 0) {
-    return null;
+    return output;
   }
 
   let minX = Infinity;
@@ -128,29 +124,9 @@ export function digitFrameFromStrokes(strokes: Strokes): DigitFrame | null {
     sumY += point.y;
   }
 
-  return {
-    scale: FRAME_BOX / Math.max(1, maxX - minX, maxY - minY),
-    centreX: sumX / points.length,
-    centreY: sumY / points.length,
-  };
-}
-
-/**
- * Turns strokes into the 28×28 binary grid the circuit was trained on,
- * following MNIST's preprocessing: scale the bounding box to 20×20 and centre
- * by centre of mass in a 28×28 frame. The circuit reads all 784 pixels, which
- * keeps the loops and holes that 2×2 pooling used to close (digit 8 in
- * particular).
- */
-export function digitInputFromStrokes(strokes: Strokes): boolean[] {
-  const output: boolean[] = new Array<boolean>(DIGIT_GRID * DIGIT_GRID).fill(
-    false,
-  );
-  const mapping = digitFrameFromStrokes(strokes);
-  if (!mapping) {
-    return output;
-  }
-  const { scale, centreX, centreY } = mapping;
+  const scale = FRAME_BOX / Math.max(1, maxX - minX, maxY - minY);
+  const centreX = sumX / points.length;
+  const centreY = sumY / points.length;
   const half = FRAME / 2;
 
   // Map drawing coordinates into the 28×28 frame, centred on the ink centroid.

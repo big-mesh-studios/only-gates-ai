@@ -13,13 +13,6 @@ interface DrawingPadProps {
   readonly gridSize: number;
   readonly color?: string;
   readonly disabled?: boolean;
-  /** Canvas-space squares drawn beneath the strokes, e.g. a circuit's guess. */
-  readonly overlay?: readonly {
-    readonly x: number;
-    readonly y: number;
-    readonly size: number;
-  }[];
-  readonly overlayColor?: string;
   readonly onStrokeStart: (point: Point) => void;
   readonly onStrokeMove: (point: Point) => void;
   readonly onStrokeEnd: () => void;
@@ -42,12 +35,8 @@ export default function DrawingPad(props: DrawingPadProps) {
   let drawing = false;
 
   createEffect(
-    () => ({
-      strokes: props.strokes,
-      overlay: props.overlay,
-      overlayColor: props.overlayColor,
-    }),
-    ({ strokes, overlay, overlayColor }) => {
+    () => props.strokes,
+    (strokes) => {
       const element = canvas;
       if (!element) {
         return;
@@ -72,13 +61,6 @@ export default function DrawingPad(props: DrawingPadProps) {
         context.moveTo(0, offset);
         context.lineTo(DRAW_SIZE, offset);
         context.stroke();
-      }
-
-      if (overlay && overlay.length > 0) {
-        context.fillStyle = overlayColor ?? "rgba(255, 166, 87, 0.32)";
-        for (const cell of overlay) {
-          context.fillRect(cell.x, cell.y, cell.size, cell.size);
-        }
       }
 
       context.strokeStyle = "#f2f5f8";

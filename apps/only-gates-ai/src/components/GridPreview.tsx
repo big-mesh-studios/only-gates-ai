@@ -7,9 +7,6 @@ interface GridPreviewProps {
   readonly size?: number;
   readonly showGrid?: boolean;
   readonly class?: string;
-  /** Optional second layer drawn on top, e.g. the circuit's guessed pixels. */
-  readonly overlay?: readonly boolean[];
-  readonly overlayColor?: string;
 }
 
 /**
@@ -26,10 +23,8 @@ export default function GridPreview(props: GridPreviewProps) {
       color: props.color,
       size: props.size ?? 160,
       showGrid: props.showGrid ?? false,
-      overlay: props.overlay,
-      overlayColor: props.overlayColor,
     }),
-    ({ input, gridSize, color, size, showGrid, overlay, overlayColor }) => {
+    ({ input, gridSize, color, size, showGrid }) => {
       const element = canvas;
       if (!element) {
         return;
@@ -62,22 +57,6 @@ export default function GridPreview(props: GridPreviewProps) {
               Math.ceil(cellSize + 0.5),
               Math.ceil(cellSize + 0.5),
             );
-          }
-        }
-      }
-
-      if (overlay) {
-        context.fillStyle = overlayColor ?? "#ffa657";
-        for (let y = 0; y < gridSize; y++) {
-          for (let x = 0; x < gridSize; x++) {
-            if (overlay[y * gridSize + x]) {
-              context.fillRect(
-                x * cellSize,
-                y * cellSize,
-                Math.ceil(cellSize + 0.5),
-                Math.ceil(cellSize + 0.5),
-              );
-            }
           }
         }
       }
