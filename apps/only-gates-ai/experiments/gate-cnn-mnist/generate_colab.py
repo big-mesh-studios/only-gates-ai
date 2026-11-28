@@ -38,12 +38,17 @@ def coordinate_bits(size):
     return max(1, (size - 1).bit_length())
 
 
-def coordinate_channels(size, device):
+def coordinate_channels(size, device, count=1, dropout=0.0, generator=None):
     """Binary x/y ramps, so a fully convolutional net can know where it is.
 
     Without these, every position receives an identical patch whenever the
     input carries no spatial information (a blank canvas, or iid noise), so
     the model's output is identical everywhere and cannot place a digit.
+
+    ``dropout`` randomly zeroes the ramps per sample during training. Without
+    it the model can satisfy the loss by painting the per-pixel class marginal
+    and ignoring the corrupted image, which is what made the recovery curve
+    flat across every corruption level.
     """
     bits = coordinate_bits(size)
     rows = torch.arange(size, device=device).view(size, 1).expand(size, size)
@@ -52,7 +57,13 @@ def coordinate_channels(size, device):
     for bit in range(bits):
         channels.append(((rows >> bit) & 1).float())
         channels.append(((columns >> bit) & 1).float())
-    return torch.stack(channels, dim=0).unsqueeze(0)
+    stacked = torch.stack(channels, dim=0).unsqueeze(0)
+    if dropout > 0:
+        keep = (
+            torch.rand(count, 1, 1, 1, generator=generator, device=device) >= dropout
+        ).float()
+        stacked = stacked * keep
+    return stacked.expand(count, -1, -1, -1)
 
 
 def random_logits(shape, generator):
@@ -344,7 +355,7 @@ def input_channels(args):
     )
 
 
-def build_conv_input(bits, mask, labels):
+def build_conv_input(bits, mask, labels, dropout=0.0, generator=None):
     images = (bits * mask).view(-1, 1, SIZE, SIZE)
     masks = mask.view(-1, 1, SIZE, SIZE)
     onehot = (
@@ -353,17 +364,19 @@ def build_conv_input(bits, mask, labels):
         .view(-1, CLASSES, 1, 1)
         .expand(-1, -1, SIZE, SIZE)
     )
-    coordinates = coordinate_channels(SIZE, bits.device).expand(len(bits), -1, -1, -1)
+    coordinates = coordinate_channels(
+        SIZE, bits.device, len(bits), dropout, generator
+    )
     return torch.cat([images, masks, onehot, coordinates], dim=1)
 
 
-def model_input(args, bits, mask, labels):
+def model_input(args, bits, mask, labels, dropout=0.0, generator=None):
     if args.arch == "conv":
-        return build_conv_input(bits, mask, labels)
+        return build_conv_input(bits, mask, labels, dropout, generator)
     return build_input(bits, mask, labels)
 
 
-def build_denoise_input(bits, level, labels, previous=None):
+def build_denoise_input(bits, level, labels, previous=None, dropout=0.0, generator=None):
     """Input for the denoising task: (noisy pixels, level, class, self-condition).
 
     ``previous`` is the model's own last estimate, so later steps refine rather
@@ -382,12 +395,18 @@ def build_denoise_input(bits, level, labels, previous=None):
         previous = torch.zeros(len(bits), 1, SIZE, SIZE, device=bits.device)
     else:
         previous = previous.view(-1, 1, SIZE, SIZE)
-    coordinates = coordinate_channels(SIZE, bits.device).expand(len(bits), -1, -1, -1)
+    coordinates = coordinate_channels(
+        SIZE, bits.device, len(bits), dropout, generator
+    )
     return torch.cat([images, levels, onehot, previous, coordinates], dim=1)
 
 
-def denoise_forward(model, noisy, level, labels, previous, votes, batch=None):
-    out = model(build_denoise_input(noisy, level, labels, previous))
+def denoise_forward(
+    model, noisy, level, labels, previous, votes, dropout=0.0, generator=None
+):
+    out = model(
+        build_denoise_input(noisy, level, labels, previous, dropout, generator)
+    )
     return out.reshape(len(noisy), -1, votes).mean(dim=2)
 
 
@@ -441,7 +460,11 @@ def train(model, train_x, train_y, args, device, seed):
             mask = (
                 torch.rand(bits.shape, generator=generator, device=device) < keep
             ).float()
-            probability = model(model_input(args, bits, mask, labels))
+            probability = model(
+                model_input(
+                    args, bits, mask, labels, args.coordinate_dropout, generator
+                )
+            )
             probability = probability.reshape(len(indices), -1, args.gen_k).mean(
                 dim=2
             )
@@ -505,10 +528,12 @@ def train_denoise(model, train_x, train_y, args, device, seed):
                 # Half the time, condition on the model's own first guess.
                 with torch.no_grad():
                     previous = denoise_forward(
-                        model, noisy, level, labels, None, args.gen_k
+                        model, noisy, level, labels, None, args.gen_k,
+                        args.coordinate_dropout, generator,
                     )
             probability = denoise_forward(
-                model, noisy, level, labels, previous, args.gen_k
+                model, noisy, level, labels, previous, args.gen_k,
+                args.coordinate_dropout, generator,
             )
             weight = 1.0 + (args.ink_weight - 1.0) * bits
             loss = (
@@ -890,6 +915,12 @@ def parse():
         help="Comma-separated dilation per conv layer, e.g. 1,2,4,8.",
     )
     parser.add_argument("--size", type=int, default=28)
+    parser.add_argument(
+        "--coordinate-dropout",
+        type=float,
+        default=0.0,
+        help="Per-sample probability of zeroing the coordinate channels.",
+    )
     parser.add_argument(
         "--self-condition",
         action="store_true",
