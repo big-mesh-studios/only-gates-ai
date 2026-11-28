@@ -780,6 +780,40 @@ target layout and the same `i // K` readout grouping.
 Results are written to `out/results.json` and printed as a table. `data/` and
 `out/` are ignored by git.
 
+## Generation (negative result)
+
+`generate_colab.py` asks the opposite question: can the same primitive draw a
+digit? It is a separate script because the task, input schema and sampling loop
+are different; the classifier runner is untouched.
+
+```bash
+colab run --gpu T4 --timeout 2400 \
+  apps/only-gates-ai/experiments/gate-cnn-mnist/generate_colab.py \
+  --task denoise --arch conv --conv-channels 8 --conv-layers 4 \
+  --train 50000 --epochs 20 --gen-k 4 --rounds 40 --self-condition
+```
+
+Three tasks are available via `--task`/`--arch`:
+
+- `complete` + `dense` — masked completion with the classifier's dense forest.
+- `complete` + `conv` — masked completion with a shared 3×3 LUT4 rule.
+- `denoise` + `conv` — recover a digit from uniform replacement noise, with
+  the corruption level as an input.
+
+A 3×3 four-pin LUT shared across all 784 positions (8–16 filters, 4–5 layers)
+turns 9.7k–38k shared parameters into 22k–53k deployed cells. Masked completion
+works — **72% ink IoU at half context, 78% at three quarters** — but generation
+does not: samples collapse to the class mean or to blank, and an independent
+judge recognises only 12–20% of them. See `RESULTS.md` for the full sequence.
+
+Two findings are easy to reuse:
+
+- **Never report per-pixel accuracy on MNIST.** An all-blank image scores 81–84%.
+  The script reports ink recall, precision and IoU, which ignore `0 == 0`.
+- **Never threshold a marginal at 0.5.** With no context the true pixel
+  probability is ~0.19, so thresholding outputs nothing and any
+  confidence-ranked sampler then fills the canvas with confident blanks.
+
 ## What counts as a win
 
 A useful result is not just higher accuracy than the dense gate baseline. The

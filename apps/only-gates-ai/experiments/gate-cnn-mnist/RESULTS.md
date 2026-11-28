@@ -810,6 +810,104 @@ Cost is linear: five times the cells (10,640), five times the compiled gates
 consecutive and none was chosen on the test set, so the number is not
 test-tuned.
 
+## Generation: negative result
+
+Separate script (`generate_colab.py`) asking the opposite question: can the
+same primitive *draw* a digit instead of classifying one? Three architectures
+were tried. All three fail to generate, and the failure is instructive.
+
+### Metric first
+
+Per-pixel accuracy is useless here because MNIST is ~19% ink: an all-blank
+prediction scores 81–84%. Every result below reports ink recall, precision and
+IoU, which ignore `0 == 0` matches entirely. The all-blank row made the trap
+concrete: 84.18% pixel accuracy, 0.0% ink IoU.
+
+### Dense forest cannot draw
+
+Masked completion at 28×28 with the classifier's dense LUT4 forest (2,128
+hidden cells, 1,568 inputs, K=8 votes per pixel):
+
+| Context visible | Ink IoU |
+| --- | --- |
+| 0% | 42.35% |
+| 25% | 43.98% |
+| 50% | 44.98% |
+| 75% | 45.75% |
+
+Three quarters of the image buys 3.4 IoU points over a blank canvas, and
+digits 2/3/5/6/8 sample pixel-identical. Neighbouring output pixels have
+independent random wiring, so the model can only learn per-pixel marginals
+conditioned on a global average. It cannot make a stroke continuous. This is
+an architectural limit, not a tuning miss.
+
+### Convolutional completion is a good inpainter
+
+A 3×3 four-pin LUT shared across all 784 positions (8 filters, 4 layers,
+input channels = masked image, mask, ten broadcast class bits):
+
+| Context visible | Ink IoU |
+| --- | --- |
+| 0% | 0.00% |
+| 25% | 63.30% |
+| 50% | 72.15% |
+| 75% | 77.64% |
+
+9,664 shared parameters become 21,952 deployed cells. Excellent inpainting —
+and zero unconditional generation: at zero context it correctly predicts the
+marginal (p ≈ 0.19 everywhere), so thresholding at 0.5 outputs nothing and the
+confidence ranking then reveals confident *blanks* first. The canvas locks
+empty (judge agreement 10%).
+
+That inversion is worth stating: the dense forest painted a blob at zero
+context, the conv model paints nothing. Being better calibrated made the naive
+sampler worse.
+
+### Denoising runs into two shortcuts
+
+Masked completion cannot start from noise, so the next version predicts the
+clean digit given a corruption level (input channels: noisy image, level,
+class). Two corruption models were tried:
+
+**XOR flipping** leaks the answer: `1 − noisy` equals the true digit for
+`1 − level` of the pixels. Recovery IoU came out upside down — 84% at level
+0.9, 0% at 0.5 — and sampling from noise produced static.
+
+**Uniform replacement** leaks nothing. The curve becomes monotone:
+
+| Corruption | 8ch/4L, 9.7k params | 16ch/5L, 38.0k params |
+| --- | --- | --- |
+| 20% | 86.59% | 87.78% |
+| 50% | 64.97% | 67.72% |
+| 70% | 43.78% | 47.45% |
+| 90% | 13.08% | 21.76% |
+
+So the denoiser works. Sampling still does not: judge agreement 19.0% and
+20.5% at n=200, with samples that are class-mean blobs or blank. Quadrupling
+parameters bought 1.5 points, so capacity is not the binding constraint.
+
+Self-conditioning on the previous estimate (Bit-Diffusion style, 50% dropout)
+made it *worse*: recovery fell and judge agreement dropped to 11.5%.
+
+### Why it fails
+
+A per-pixel Bernoulli readout, trained with a mean-seeking loss, can only
+represent the conditional mean of `p(x₀ | x_t, class)`. At high corruption
+that mean is the class prototype; the model has no mechanism to choose a
+particular digit's shape, and the whole trajectory contracts onto the
+prototype. Real diffusion escapes this because a larger model's conditional
+mean at high noise still carries shape; at 10–40k parameters this one does
+not.
+
+Generation and classification are different problems, and the gate budget that
+makes classification work is not the constraint that matters here. The
+classifier results are unaffected: that task is argmax over ten balanced
+classes, where an all-one-class guess scores 10%, not 84%.
+
+What does work is inpainting from real context (IoU 72% at half the canvas,
+78% at three quarters), so a draw-to-complete demo is feasible. Noise-to-digit
+is not, at this scale.
+
 ## Final state
 
 Best single circuit: **94.20% hard, worst class 89.99%, 2,128 LUT4 cells,
@@ -819,3 +917,10 @@ to 97% is capacity, not hardening.
 
 The 97% target is met by voting five such circuits: **97.04% hard, worst class
 95.34%**, at five times the gates. That is the model bundled in the demo.
+
+Generation is a negative result (`generate_colab.py`, documented above). A
+shared 3×3 LUT4 rule inpaints well — 72% ink IoU at half context, 78% at three
+quarters — but cannot generate from noise: samples collapse to the class mean
+or to blank. Four times the parameters moved judge agreement from 19.0% to
+20.5%, and self-conditioning made it worse. The gate budget that makes
+classification work is not what limits generation.
