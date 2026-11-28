@@ -919,11 +919,19 @@ marginal and ignore the corrupted image": cheap, and good enough to satisfy a
 loss dominated by the 81% blank prior. The model then cannot recover anything,
 which is why level 0.2 fell from 86.6% (no coordinates) to 38.8%.
 
+Coordinate dropout (zeroing the ramps per sample with probability 0.5, so the
+model cannot satisfy the loss without also reading the image) restored only
+part of it: **47.2 / 42.5 / 39.6 / 37.0** at levels 0.2/0.5/0.7/0.9, judge
+22.5%. Still nearly flat. So the collapse is not purely a coordinates
+artefact; at 35k shared parameters the mean-seeking optimum dominates whatever
+the position signal does.
+
 ### Why it fails
 
 Four levers were tested and none of them moved generation: corruption model
 (XOR vs replacement), parameters (9.7k → 38k), self-conditioning, and
-position + receptive field (RF 11 → 31). A per-pixel Bernoulli readout,
+position + receptive field (RF 11 → 31), plus coordinate dropout to stop the
+model ignoring its input. A per-pixel Bernoulli readout,
 trained with a mean-seeking loss, can only represent the conditional mean of
 `p(x₀ | x_t, class)`. At high corruption that mean is the class prototype; the
 model has no mechanism to choose a particular digit's shape, and the whole
