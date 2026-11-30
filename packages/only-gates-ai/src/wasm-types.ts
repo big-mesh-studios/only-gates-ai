@@ -143,4 +143,29 @@ export interface OnlyGatesWasmModule {
   _tiny_gpt_vocab_size(model: number): number;
   _tiny_gpt_context(model: number): number;
   _tiny_gpt_last_error(): number;
+
+  /* ------------------------------------------------------------------ */
+  /* Soft-CNF latent GAN                                                  */
+  /* ------------------------------------------------------------------ */
+  _cnf_gan_create(
+    pixels: number,
+    latent: number,
+    classes: number,
+    noise: number,
+    hidden: number,
+    clauses: number,
+    literals: number,
+    inputs: number,
+    tauSel: number,
+    tauSign: number,
+    weightsPointer: number,
+  ): number;
+  _cnf_gan_destroy(model: number): void;
+  _cnf_gan_generate(
+    model: number,
+    classId: number,
+    seed: number,
+  ): number;
+  _cnf_gan_output(model: number): number;
+  _cnf_gan_pixels(model: number): number;
 }

@@ -2,8 +2,10 @@ import {
   createEffect,
   createMemo,
   createSignal,
+  Match,
   onSettled,
   Show,
+  Switch,
   untrack,
 } from "solid-js";
 import { createOnlyGatesAI, type OnlyGatesAI } from "@only-gates-ai/core";
@@ -19,6 +21,7 @@ import LuauPanel from "./components/LuauPanel";
 import LuauQaPanel from "./components/LuauQaPanel";
 import MaskedDiffusionPanel from "./components/MaskedDiffusionPanel";
 import ModelStoragePanel from "./components/ModelStoragePanel";
+import SoftCnfGanPanel from "./components/SoftCnfGanPanel";
 import SettingsPanel from "./components/SettingsPanel";
 import TestingPanel from "./components/TestingPanel";
 import TrainingPanel from "./components/TrainingPanel";
@@ -106,7 +109,14 @@ export default function App() {
   const [instance, setInstance] = createSignal<OnlyGatesAI | null>(null);
 
   const [activeTab, setActiveTab] = createSignal<
-    "symbols" | "digits" | "language" | "integer" | "luau" | "luau-qa" | "masked"
+    | "symbols"
+    | "digits"
+    | "language"
+    | "integer"
+    | "luau"
+    | "luau-qa"
+    | "masked"
+    | "cnf-gan"
   >("symbols");
   const [mode, setMode] = createSignal<"train" | "test">("train");
   const [inferenceMode, setInferenceMode] = createSignal<InferenceMode>("hard");
@@ -1047,6 +1057,15 @@ export default function App() {
         >
           Masked diffusion
         </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab() === "cnf-gan" ? "true" : "false"}
+          class={{ active: activeTab() === "cnf-gan" }}
+          onClick={() => setActiveTab("cnf-gan")}
+        >
+          Soft-CNF GAN
+        </button>
       </nav>
 
       <div class="tab-panel" hidden={activeTab() !== "symbols"}>
@@ -1238,92 +1257,88 @@ export default function App() {
         <MaskedDiffusionPanel active={activeTab() === "masked"} />
       </div>
 
+      <div class="tab-panel" hidden={activeTab() !== "cnf-gan"}>
+        <SoftCnfGanPanel active={activeTab() === "cnf-gan"} />
+      </div>
+
       <footer class="app-footer">
-        <Show
-          when={activeTab() === "masked"}
+        <Switch
           fallback={
-            <Show
-              when={activeTab() === "luau-qa"}
-              fallback={
-                <Show
-                  when={activeTab() === "luau"}
-                  fallback={
-                    <Show
-                      when={activeTab() === "symbols"}
-                      fallback={
-                        <Show
-                          when={activeTab() === "digits"}
-                          fallback={
-                            <>
-                              <span>
-                                Word vectors: a Word2Bits subset (Apache-2.0).
-                                Autocomplete trains with floats and predicts with
-                                popcount and Q15 fixed-point softmax.
-                              </span>
-                              <span>
-                                Q&A mode retrieves the trained answer closest to
-                                your question. Nothing is uploaded; everything
-                                stays in this browser tab.
-                              </span>
-                            </>
-                          }
-                        >
-                          <span>
-                            Vote of five hardened 4-input LUT forests: 5 × 2,128
-                            cells, 40 circuits per label, 97.0% on the MNIST
-                            test split.
-                          </span>
-                          <span>
-                            Drawings are rasterised to 28×28 binary and run
-                            through five four-layer circuits. Nothing leaves
-                            this browser tab.
-                          </span>
-                        </Show>
-                      }
-                    >
-                      <span>
-                        {CIRCUITS_PER_LABEL} circuits per label · saved strokes
-                        are replayed, never re-rasterised from the display
-                        canvas.
-                      </span>
-                      <span>
-                        Soft circuits weigh every gate; hard circuits lock each
-                        wire and gate to its most likely choice.
-                      </span>
-                    </Show>
-                  }
-                >
-                  <span>
-                    Luau answers come from a task-tuned tiny GPT. Write prompts
-                    use a `Task:` prefix, question prompts use `Question:`; both
-                    run through the same integer-only WASM inference path.
-                  </span>
-                  <span>
-                    Generated code is shown for reading and copying. It is not
-                    executed in the browser; run it in the Luau CLI or Roblox
-                    Studio.
-                  </span>
-                </Show>
-              }
-            >
+            <>
               <span>
-                Answers from the official Luau documentation at luau.org.
-                Retrieval over curated concepts; no answer text is generated.
-                Everything stays in this browser tab.
+                Word vectors: a Word2Bits subset (Apache-2.0). Autocomplete
+                trains with floats and predicts with popcount and Q15
+                fixed-point softmax.
               </span>
-            </Show>
+              <span>
+                Q&A mode retrieves the trained answer closest to your question.
+                Nothing is uploaded; everything stays in this browser tab.
+              </span>
+            </>
           }
         >
-          <span>
-            Masked diffusion: a bidirectional integer transformer fills an
-            answer region of `&lt;|mask|&gt;` tokens, one WASM denoising pass per
-            animation frame. Text updates live as masks resolve into tokens.
-          </span>
-          <span>
-            Trained on the same Luau corpus as the tiny GPT. Everything runs
-            locally in this browser tab; nothing is uploaded.
-          </span>
-        </Show>
+          <Match when={activeTab() === "cnf-gan"}>
+            <span>
+              Soft-CNF latent GAN: a 32-bit latent GAN proposes a discrete code,
+              then a field of one soft CNF per pixel decodes it to 28×28. The
+              soft formula is the sampler; the binary view is a 0.5 threshold.
+            </span>
+            <span>
+              Training runs on a Colab T4; inference is C/WASM in this browser
+              tab. Nothing is uploaded.
+            </span>
+          </Match>
+          <Match when={activeTab() === "masked"}>
+            <span>
+              Masked diffusion: a bidirectional integer transformer fills an
+              answer region of `&lt;|mask|&gt;` tokens, one WASM denoising pass
+              per animation frame. Text updates live as masks resolve into
+              tokens.
+            </span>
+            <span>
+              Trained on the same Luau corpus as the tiny GPT. Everything runs
+              locally in this browser tab; nothing is uploaded.
+            </span>
+          </Match>
+          <Match when={activeTab() === "luau-qa"}>
+            <span>
+              Answers from the official Luau documentation at luau.org.
+              Retrieval over curated concepts; no answer text is generated.
+              Everything stays in this browser tab.
+            </span>
+          </Match>
+          <Match when={activeTab() === "luau"}>
+            <span>
+              Luau answers come from a task-tuned tiny GPT. Write prompts use a
+              `Task:` prefix, question prompts use `Question:`; both run through
+              the same integer-only WASM inference path.
+            </span>
+            <span>
+              Generated code is shown for reading and copying. It is not
+              executed in the browser; run it in the Luau CLI or Roblox Studio.
+            </span>
+          </Match>
+          <Match when={activeTab() === "symbols"}>
+            <span>
+              {CIRCUITS_PER_LABEL} circuits per label · saved strokes are
+              replayed, never re-rasterised from the display canvas.
+            </span>
+            <span>
+              Soft circuits weigh every gate; hard circuits lock each wire and
+              gate to its most likely choice.
+            </span>
+          </Match>
+          <Match when={activeTab() === "digits"}>
+            <span>
+              Vote of five hardened 4-input LUT forests: 5 × 2,128 cells, 40
+              circuits per label, 97.0% on the MNIST test split.
+            </span>
+            <span>
+              Drawings are rasterised to 28×28 binary and run through five
+              four-layer circuits. Nothing leaves this browser tab.
+            </span>
+          </Match>
+        </Switch>
       </footer>
     </div>
   );
