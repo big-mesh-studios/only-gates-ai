@@ -20,6 +20,14 @@ learns both the variable selection and the inversion pattern.
 - `ensemble.py` -- standalone majority-vote experiment.
 - `aggregate.py` -- turns JSONL results into a Markdown table.
 - `REPORT.md` -- results and discussion.
+- `cnf_generate.py` -- one single-output CNF per pixel, plus MLP controls, for
+  direct VAE/AE/GAN digit generation.
+- `cnf_latent.py` -- frozen-encoder latent experiment; trains a soft-CNF field
+  decoder on a small binary code and saves a checkpoint.
+- `cnf_prior.py` -- latent GAN and latent DDPM priors for that decoder.
+- `GENERATION.md` -- the generation experiments and the recommended
+  latent-decoder recipe.
+- `generation_samples/` -- sample grids from the generation runs.
 
 ## Quick start
 
@@ -35,6 +43,12 @@ python3 experiments/soft_cnf/soft_cnf.py --suite boolean
 
 # vote over independent members
 python3 experiments/soft_cnf/ensemble.py --n 6 --m 8 --model-m 16 --members 15
+
+# generation: a CNF field decoder on a 32-bit latent, then a latent prior
+python3 experiments/soft_cnf/cnf_latent.py --latent 32 --binary-codes \
+  --cnf-m 32 --cnf-k 8 --selection dense --decoder-lr 0.01
+python3 experiments/soft_cnf/cnf_prior.py \
+  --checkpoint experiments/soft_cnf/samples/latent_decoder.pt --prior gan --epochs 200
 ```
 
 ## Colab
@@ -60,6 +74,17 @@ product (`geomean`), a soft min (`softmin`), or a multiply/add blend
 `n=6`.  The soft OR is not the bottleneck; keep it as a product.
 
 See `REPORT.md` for the full tables and the recommended recipe.
+
+### Generation follow-up
+
+`GENERATION.md` answers the reverse question. A single CNF has one output, so a
+P-pixel generator is a field of P single-output CNFs sharing a latent code. A
+field trained from scratch as a GAN does not work, but the **soft** formula as a
+**decoder** for a 32-bit binary latent does: it matches an MLP decoder on real
+codes (soft IoU 0.666 vs 0.699) and, with a small latent GAN or DDPM prior,
+generates recognizable digits (best latent-GAN epoch 95% judge; latent DDPM
+87%). The hard Boolean circuit is not the generative object; the CNF belongs in
+the latent decoder (or a discriminator), not in a 784-pixel denoiser.
 
 ## Compute
 
