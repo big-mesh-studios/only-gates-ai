@@ -75,12 +75,16 @@ class EfficientCNFDecoder(nn.Module):
         m: int = 32,
         k: int = 8,
         init_scale: float = 0.5,
+        and_form: str = "geomean",
+        and_blend: float = 0.5,
     ):
         super().__init__()
         self.P = pixels
         self.n = inputs
         self.m = m
         self.k = k
+        self.and_form = and_form
+        self.and_blend = and_blend
         self.sel = nn.Parameter(torch.randn(pixels, m, inputs) * init_scale)
         self.sign = nn.Parameter(torch.randn(pixels, m, inputs) * init_scale)
 
@@ -100,7 +104,19 @@ class EfficientCNFDecoder(nn.Module):
             ].view(batch, 1, 1)
             prod = prod * (1.0 - gate_i.unsqueeze(0) * literal)
         clause = (1.0 - prod).clamp_min(1e-6)
-        formula = torch.exp(torch.log(clause).mean(dim=2))
+        if self.and_form == "geomean":
+            formula = torch.exp(torch.log(clause).mean(dim=2))
+        elif self.and_form == "product":
+            formula = torch.prod(clause, dim=2)
+        elif self.and_form == "product_mean":
+            formula = (
+                self.and_blend * torch.prod(clause, dim=2)
+                + (1.0 - self.and_blend) * clause.mean(dim=2)
+            )
+        elif self.and_form == "mean":
+            formula = clause.mean(dim=2)
+        else:
+            raise ValueError(f"unknown and_form: {self.and_form}")
         return formula.clamp(0.0, 1.0)
 
     def param_count(self) -> int:
@@ -385,7 +401,8 @@ def export_web(gen, dec, judge_metrics, args, out_dir):
             "k": args.cnf_k,
             "inputs": args.latent + CLASSES,
             "selection": "dense",
-            "andForm": "geomean",
+            "andForm": getattr(args, "and_form", "geomean"),
+            "andBlend": getattr(args, "and_blend", 0.5),
             "orForm": "product",
             "tauSel": 0.1,
             "tauSign": 0.3,

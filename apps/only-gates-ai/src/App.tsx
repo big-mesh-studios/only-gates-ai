@@ -22,6 +22,7 @@ import LuauQaPanel from "./components/LuauQaPanel";
 import MaskedDiffusionPanel from "./components/MaskedDiffusionPanel";
 import ModelStoragePanel from "./components/ModelStoragePanel";
 import SoftCnfGanPanel from "./components/SoftCnfGanPanel";
+import HandwritingPanel from "./components/HandwritingPanel";
 import SettingsPanel from "./components/SettingsPanel";
 import TestingPanel from "./components/TestingPanel";
 import TrainingPanel from "./components/TrainingPanel";
@@ -117,6 +118,7 @@ export default function App() {
     | "luau-qa"
     | "masked"
     | "cnf-gan"
+    | "handwriting"
   >("symbols");
   const [mode, setMode] = createSignal<"train" | "test">("train");
   const [inferenceMode, setInferenceMode] = createSignal<InferenceMode>("hard");
@@ -1066,6 +1068,15 @@ export default function App() {
         >
           Soft-CNF GAN
         </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab() === "handwriting" ? "true" : "false"}
+          class={{ active: activeTab() === "handwriting" }}
+          onClick={() => setActiveTab("handwriting")}
+        >
+          Handwriting
+        </button>
       </nav>
 
       <div class="tab-panel" hidden={activeTab() !== "symbols"}>
@@ -1261,6 +1272,10 @@ export default function App() {
         <SoftCnfGanPanel active={activeTab() === "cnf-gan"} />
       </div>
 
+      <div class="tab-panel" hidden={activeTab() !== "handwriting"}>
+        <HandwritingPanel active={activeTab() === "handwriting"} />
+      </div>
+
       <footer class="app-footer">
         <Switch
           fallback={
@@ -1286,6 +1301,17 @@ export default function App() {
             <span>
               Training runs on a Colab T4; inference is C/WASM in this browser
               tab. Nothing is uploaded.
+            </span>
+          </Match>
+          <Match when={activeTab() === "handwriting"}>
+            <span>
+              Handwriting font: each typed letter is a fresh 32-bit latent code
+              decoded by the same soft-CNF field, so repeated letters vary like
+              real handwriting.
+            </span>
+            <span>
+              Trained on EMNIST letters. Everything runs locally in this browser
+              tab.
             </span>
           </Match>
           <Match when={activeTab() === "masked"}>

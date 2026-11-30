@@ -22,9 +22,11 @@ extern "C" {
  */
 typedef struct CnfGan CnfGan;
 
+/* and_form: 0=geomean, 1=product, 2=product_mean, 3=mean */
 CnfGan *cnf_gan_create(int pixels, int latent, int classes, int noise,
                        int hidden, int clauses, int literals, int inputs,
                        int codebook_size, int code_dim,
+                       int and_form, float and_blend,
                        float tau_sel, float tau_sign, const float *weights);
 
 void cnf_gan_destroy(CnfGan *model);

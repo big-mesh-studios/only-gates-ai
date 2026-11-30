@@ -233,6 +233,8 @@ def parse():
     p.add_argument("--decoder-lr", type=float, default=1e-2)
     p.add_argument("--cnf-m", type=int, default=64)
     p.add_argument("--cnf-k", type=int, default=8)
+    p.add_argument("--and-form", default="product_mean", choices=["geomean", "product", "product_mean", "mean"])
+    p.add_argument("--and-blend", type=float, default=0.5)
     p.add_argument("--gan-epochs", type=int, default=300)
     p.add_argument("--gan-batch", type=int, default=256)
     p.add_argument("--gan-lr", type=float, default=2e-4)
@@ -334,7 +336,7 @@ def main():
         args.work_dir,
         f"decoder_{args.size}_{args.latent}_{args.cnf_m}_{args.decoder_epochs}.pt",
     )
-    dec = D.EfficientCNFDecoder(pixels, inputs, args.cnf_m, args.cnf_k).to(device)
+    dec = D.EfficientCNFDecoder(pixels, inputs, args.cnf_m, args.cnf_k, and_form=args.and_form, and_blend=args.and_blend).to(device)
     print(f"decoder params: {dec.param_count():,}", flush=True)
     if os.path.exists(dec_cache):
         dec.load_state_dict(torch.load(dec_cache, map_location=device))

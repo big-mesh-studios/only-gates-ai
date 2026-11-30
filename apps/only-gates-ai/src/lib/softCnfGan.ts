@@ -35,6 +35,7 @@ export interface SoftCnfGanCheckpoint {
     readonly inputs: number;
     readonly selection: string;
     readonly andForm: string;
+    readonly andBlend?: number;
     readonly orForm: string;
     readonly tauSel: number;
     readonly tauSign: number;
@@ -85,6 +86,19 @@ export function softCnfGanWeightCount(
   const codebookWeights = codebook ? codebook.size * codebook.dim : 0;
   const decoderWeights = 2 * pixels * decoder.m * decoder.inputs;
   return generatorWeights + codebookWeights + decoderWeights;
+}
+
+function andFormCode(form: string): number {
+  switch (form) {
+    case "product":
+      return 1;
+    case "product_mean":
+      return 2;
+    case "mean":
+      return 3;
+    default:
+      return 0;
+  }
 }
 
 function normalizeBase(baseUrl: string): string {
@@ -147,6 +161,8 @@ export async function createSoftCnfGanWasm(
       checkpoint.decoder.inputs,
       checkpoint.codebook?.size ?? 0,
       checkpoint.codebook?.dim ?? checkpoint.latent,
+      andFormCode(checkpoint.decoder.andForm),
+      checkpoint.decoder.andBlend ?? 0.5,
       checkpoint.decoder.tauSel,
       checkpoint.decoder.tauSign,
       pointer,

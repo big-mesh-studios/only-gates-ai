@@ -2138,6 +2138,53 @@ input:disabled {
   border-radius: 18px;
 }
 
+/* Handwriting font */
+.hw-input {
+  width: 100%;
+  min-height: 80px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: rgba(0, 0, 0, 0.22);
+  color: var(--text);
+  font-size: 1rem;
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.hw-input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(126, 231, 135, 0.12);
+}
+
+.hw-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 2px 0;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  background:
+    radial-gradient(circle at 50% 35%, rgba(121, 192, 255, 0.08), transparent 70%),
+    rgba(0, 0, 0, 0.24);
+  min-height: 120px;
+}
+
+.hw-letter-canvas {
+  width: 48px;
+  height: 48px;
+  image-rendering: pixelated;
+  border-radius: 6px;
+}
+
+.hw-space {
+  display: inline-block;
+  width: 14px;
+  height: 48px;
+}
+
 .prediction-meta {
   display: flex;
   flex-wrap: wrap;

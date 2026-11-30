@@ -17,6 +17,9 @@ struct CnfGan {
   int codebook_size;
   int code_dim;
 
+  int and_form;
+  float and_blend;
+
   float tau_sel;
   float tau_sign;
 
@@ -116,6 +119,7 @@ static void linear(const float *weights, const float *bias, const float *input,
 CnfGan *cnf_gan_create(int pixels, int latent, int classes, int noise,
                        int hidden, int clauses, int literals, int inputs,
                        int codebook_size, int code_dim,
+                       int and_form, float and_blend,
                        float tau_sel, float tau_sign, const float *weights) {
   if (!weights || pixels <= 0 || latent <= 0 || classes <= 0 || noise <= 0 ||
       hidden <= 0 || clauses <= 0 || literals <= 0 || inputs <= 0) {
@@ -158,6 +162,8 @@ CnfGan *cnf_gan_create(int pixels, int latent, int classes, int noise,
   model->inputs = inputs;
   model->codebook_size = codebook_size;
   model->code_dim = vq ? code_dim : latent;
+  model->and_form = and_form;
+  model->and_blend = and_blend;
   model->tau_sel = tau_sel;
   model->tau_sign = tau_sign;
 
@@ -323,7 +329,8 @@ int cnf_gan_generate(CnfGan *model, int class_id, uint32_t seed) {
   for (int p = 0; p < model->pixels; p++) {
     const float *a = model->a + (size_t)p * (size_t)clauses * (size_t)inputs;
     const float *b = model->b + (size_t)p * (size_t)clauses * (size_t)inputs;
-    float log_sum = 0.0f;
+    float clause_sum = 0.0f;
+    float clause_prod = 1.0f;
     for (int c = 0; c < clauses; c++) {
       float product = 1.0f;
       for (int i = 0; i < inputs; i++) {
@@ -336,9 +343,23 @@ int cnf_gan_generate(CnfGan *model, int class_id, uint32_t seed) {
       if (clause < 1e-6f) {
         clause = 1e-6f;
       }
-      log_sum += logf(clause);
+      clause_sum += clause;
+      clause_prod *= clause;
     }
-    model->out[p] = expf(log_sum / (float)clauses);
+    float result;
+    if (model->and_form == 0) { /* geomean */
+      result = powf(clause_prod, 1.0f / (float)clauses);
+    } else if (model->and_form == 1) { /* product */
+      result = clause_prod;
+    } else if (model->and_form == 2) { /* product_mean */
+      result = model->and_blend * clause_prod +
+               (1.0f - model->and_blend) * (clause_sum / (float)clauses);
+    } else { /* mean */
+      result = clause_sum / (float)clauses;
+    }
+    if (result < 0.0f) result = 0.0f;
+    if (result > 1.0f) result = 1.0f;
+    model->out[p] = result;
   }
   return model->pixels;
 }
