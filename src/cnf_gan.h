@@ -24,6 +24,7 @@ typedef struct CnfGan CnfGan;
 
 CnfGan *cnf_gan_create(int pixels, int latent, int classes, int noise,
                        int hidden, int clauses, int literals, int inputs,
+                       int codebook_size, int code_dim,
                        float tau_sel, float tau_sign, const float *weights);
 
 void cnf_gan_destroy(CnfGan *model);

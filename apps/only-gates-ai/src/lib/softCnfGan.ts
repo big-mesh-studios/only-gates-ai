@@ -25,6 +25,10 @@ export interface SoftCnfGanCheckpoint {
     readonly hidden: number;
     readonly inputs: number;
   };
+  readonly codebook?: {
+    readonly size: number;
+    readonly dim: number;
+  };
   readonly decoder: {
     readonly m: number;
     readonly k: number;
@@ -69,15 +73,18 @@ export function softCnfGanWeightCount(
   checkpoint: SoftCnfGanCheckpoint,
 ): number {
   const { generator, decoder, latent, classes, pixels } = checkpoint;
+  const codebook = (checkpoint as { codebook?: { size: number; dim: number } })
+    .codebook;
   const generatorWeights =
     generator.hidden * (generator.noise + classes) +
     generator.hidden +
     generator.hidden * generator.hidden +
     generator.hidden +
-    latent * generator.hidden +
-    latent;
+    (codebook ? codebook.size * generator.hidden : latent * generator.hidden) +
+    (codebook ? codebook.size : latent);
+  const codebookWeights = codebook ? codebook.size * codebook.dim : 0;
   const decoderWeights = 2 * pixels * decoder.m * decoder.inputs;
-  return generatorWeights + decoderWeights;
+  return generatorWeights + codebookWeights + decoderWeights;
 }
 
 function normalizeBase(baseUrl: string): string {
@@ -138,6 +145,8 @@ export async function createSoftCnfGanWasm(
       checkpoint.decoder.m,
       checkpoint.decoder.k,
       checkpoint.decoder.inputs,
+      checkpoint.codebook?.size ?? 0,
+      checkpoint.codebook?.dim ?? checkpoint.latent,
       checkpoint.decoder.tauSel,
       checkpoint.decoder.tauSign,
       pointer,

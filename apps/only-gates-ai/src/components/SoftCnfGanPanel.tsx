@@ -20,9 +20,18 @@ interface SoftCnfGanPanelProps {
   readonly active: boolean;
 }
 
+type Variant = "digit" | "cat";
+
 const DIGITS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] as const;
 const SAMPLES_PER_GENERATION = 12;
-const MODEL_BASE = `${import.meta.env.BASE_URL}models/soft-cnf-gan/`;
+const VARIANT_BASE: Record<Variant, string> = {
+  digit: `${import.meta.env.BASE_URL}models/soft-cnf-gan/`,
+  cat: `${import.meta.env.BASE_URL}models/soft-cnf-cat/`,
+};
+const VARIANT_LABEL: Record<Variant, string> = {
+  digit: "Digits",
+  cat: "Cat sketches",
+};
 
 function DigitCanvas(props: {
   readonly sample: SoftCnfGanSample;
@@ -75,7 +84,7 @@ function DigitCanvas(props: {
       class="cnf-digit-canvas"
       width={props.size}
       height={props.size}
-      aria-label="Generated digit"
+      aria-label="Generated image"
     />
   );
 }
@@ -95,10 +104,19 @@ function metricNumber(
 }
 
 export default function SoftCnfGanPanel(props: SoftCnfGanPanelProps) {
-  const [model, setModel] = createSignal<SoftCnfGanModel | null>(null);
-  const [loading, setLoading] = createSignal(false);
-  const [loadError, setLoadError] = createSignal<string | null>(null);
-  const [digit, setDigit] = createSignal(0);
+  const [variant, setVariant] = createSignal<Variant>("digit");
+
+  const [digitModel, setDigitModel] = createSignal<SoftCnfGanModel | null>(null);
+  const [catModel, setCatModel] = createSignal<SoftCnfGanModel | null>(null);
+  const [digitLoading, setDigitLoading] = createSignal(false);
+  const [catLoading, setCatLoading] = createSignal(false);
+  const [digitError, setDigitError] = createSignal<string | null>(null);
+  const [catError, setCatError] = createSignal<string | null>(null);
+
+  const [digitStarted, setDigitStarted] = createSignal(false);
+  const [catStarted, setCatStarted] = createSignal(false);
+
+  const [digitChoice, setDigitChoice] = createSignal(0);
   const [samples, setSamples] = createSignal<SoftCnfGanSample[]>([]);
   const [selectedIndex, setSelectedIndex] = createSignal(0);
   const [binary, setBinary] = createSignal(false);
@@ -106,70 +124,106 @@ export default function SoftCnfGanPanel(props: SoftCnfGanPanelProps) {
   const [elapsedMs, setElapsedMs] = createSignal(0);
   const [generation, setGeneration] = createSignal(0);
 
-  let loadStarted = false;
-  let seedCounter = 1;
+  const model = createMemo(() =>
+    variant() === "digit" ? digitModel() : catModel(),
+  );
+  const loading = createMemo(() =>
+    variant() === "digit" ? digitLoading() : catLoading(),
+  );
+  const loadError = createMemo(() =>
+    variant() === "digit" ? digitError() : catError(),
+  );
 
-  const selected = createMemo(() => samples()[selectedIndex()] ?? samples()[0] ?? null);
   const size = createMemo(() => model()?.checkpoint.size ?? 28);
   const pixels = createMemo(() => model()?.pixels ?? 784);
   const decoderWidth = createMemo(() => model()?.checkpoint.decoder.m ?? 32);
   const decoderLiterals = createMemo(() => model()?.checkpoint.decoder.k ?? 8);
   const latent = createMemo(() => model()?.checkpoint.latent ?? 32);
   const decoderJudge = createMemo(() => metricNumber(model(), ["decoder", "judge"]));
+  const selected = createMemo(() => samples()[selectedIndex()] ?? samples()[0] ?? null);
+
+  let seedCounter = 1;
+  const nextSeed = (): number => {
+    seedCounter += 1;
+    return ((Date.now() ^ (seedCounter * 0x9e3779b1)) >>> 0) || 1;
+  };
 
   onCleanup(() => {
-    const current = model();
-    if (current) {
-      disposeSoftCnfGan(current);
-    }
+    const d = digitModel();
+    const c = catModel();
+    if (d) disposeSoftCnfGan(d);
+    if (c) disposeSoftCnfGan(c);
   });
 
-  async function load(): Promise<void> {
-    if (loadStarted || loading()) {
+  async function loadVariant(v: Variant): Promise<void> {
+    const started =
+      v === "digit" ? digitStarted() : catStarted();
+    if (started) {
       return;
     }
-    loadStarted = true;
-    setLoading(true);
-    setLoadError(null);
+    if (v === "digit") {
+      setDigitStarted(true);
+      setDigitLoading(true);
+      setDigitError(null);
+    } else {
+      setCatStarted(true);
+      setCatLoading(true);
+      setCatError(null);
+    }
     try {
-      const loaded = await loadSoftCnfGanWasm(MODEL_BASE);
-      setModel(loaded);
-      generate(loaded);
+      const loaded = await loadSoftCnfGanWasm(VARIANT_BASE[v]);
+      if (v === "digit") {
+        setDigitModel(loaded);
+      } else {
+        setCatModel(loaded);
+      }
+      if (v === variant()) {
+        generate(loaded);
+      }
     } catch (error) {
-      setLoadError(error instanceof Error ? error.message : String(error));
-      loadStarted = false;
+      const message = error instanceof Error ? error.message : String(error);
+      if (v === "digit") {
+        setDigitError(message);
+        setDigitStarted(false);
+      } else {
+        setCatError(message);
+        setCatStarted(false);
+      }
     } finally {
-      setLoading(false);
+      if (v === "digit") {
+        setDigitLoading(false);
+      } else {
+        setCatLoading(false);
+      }
     }
   }
 
   createEffect(
     () => ({
       active: props.active,
+      variant: variant(),
       model: model(),
       loading: loading(),
       error: loadError(),
     }),
     (state) => {
       if (state.active && !state.model && !state.loading && !state.error) {
-        void load();
+        void loadVariant(state.variant);
       }
     },
   );
 
-  function nextSeed(): number {
-    seedCounter += 1;
-    return ((Date.now() ^ (seedCounter * 0x9e3779b1)) >>> 0) || 1;
-  }
-
-  function generate(loadedModel = model()): void {
+  function generate(
+    loadedModel = model(),
+    requestedDigit = digitChoice(),
+  ): void {
     if (!loadedModel || generating()) {
       return;
     }
     setGenerating(true);
     const started = performance.now();
     try {
-      const requested = digit();
+      const requested = variant() === "digit" ? requestedDigit : 0;
       const next: SoftCnfGanSample[] = [];
       for (let i = 0; i < SAMPLES_PER_GENERATION; i++) {
         next.push(sampleSoftCnfGan(loadedModel, requested, nextSeed()));
@@ -179,18 +233,32 @@ export default function SoftCnfGanPanel(props: SoftCnfGanPanelProps) {
       setElapsedMs(performance.now() - started);
       setGeneration((value) => value + 1);
     } catch (error) {
-      setLoadError(error instanceof Error ? error.message : String(error));
+      const message = error instanceof Error ? error.message : String(error);
+      if (variant() === "digit") {
+        setDigitError(message);
+      } else {
+        setCatError(message);
+      }
     } finally {
       setGenerating(false);
     }
   }
 
   function selectDigit(nextDigit: number): void {
-    if (nextDigit === digit()) {
+    if (nextDigit === digitChoice()) {
       return;
     }
-    setDigit(nextDigit);
-    generate();
+    setDigitChoice(nextDigit);
+    generate(model(), nextDigit);
+  }
+
+  function switchVariant(next: Variant): void {
+    if (next === variant()) {
+      return;
+    }
+    setVariant(next);
+    setSamples([]);
+    setSelectedIndex(0);
   }
 
   return (
@@ -199,26 +267,52 @@ export default function SoftCnfGanPanel(props: SoftCnfGanPanelProps) {
         <div class="card-heading">
           <div>
             <span class="eyebrow">Soft-CNF latent GAN</span>
-            <h2>Choose a digit</h2>
+            <h2>{VARIANT_LABEL[variant()]}</h2>
           </div>
           <span class="muted">{size()} × {size()}</span>
         </div>
 
-        <div class="cnf-digit-toggle" role="group" aria-label="Digit to generate">
-          <For each={DIGITS}>
-            {(value) => (
-              <button
-                type="button"
-                class={{ active: digit() === value }}
-                aria-pressed={digit() === value ? "true" : "false"}
-                onClick={() => selectDigit(value)}
-                disabled={loading() || loadError() !== null}
-              >
-                {value}
-              </button>
-            )}
-          </For>
+        <div class="mode-switch" role="group" aria-label="Model variant">
+          <button
+            type="button"
+            class={{ active: variant() === "digit" }}
+            onClick={() => switchVariant("digit")}
+          >
+            Digits
+          </button>
+          <button
+            type="button"
+            class={{ active: variant() === "cat" }}
+            onClick={() => switchVariant("cat")}
+          >
+            Cat sketches
+          </button>
         </div>
+
+        <Show when={variant() === "digit"}>
+          <div class="cnf-digit-toggle" role="group" aria-label="Digit to generate">
+            <For each={DIGITS}>
+              {(value) => (
+                <button
+                  type="button"
+                  class={{ active: digitChoice() === value }}
+                  aria-pressed={digitChoice() === value ? "true" : "false"}
+                  onClick={() => selectDigit(value)}
+                  disabled={loading() || loadError() !== null}
+                >
+                  {value}
+                </button>
+              )}
+            </For>
+          </div>
+        </Show>
+
+        <Show when={variant() === "cat"}>
+          <p class="hint">
+            Trained on 28×28 rasterised QuickDraw cat sketches. Each sample is a
+            fresh 64-bit latent code decoded by the same soft-CNF field.
+          </p>
+        </Show>
 
         <div class="cnf-gan-actions">
           <button
@@ -248,9 +342,9 @@ export default function SoftCnfGanPanel(props: SoftCnfGanPanelProps) {
         </div>
 
         <p class="hint">
-          A 32-bit latent GAN samples a discrete code, then a field of one soft
-          CNF per pixel decodes it. The soft output is the formula value; the
-          binary view thresholds it at 0.5. Everything runs in C/WASM.
+          A latent GAN proposes a discrete code, then a field of one soft CNF
+          per pixel decodes it. The soft output is the formula value; the binary
+          view thresholds it at 0.5. Everything runs in C/WASM.
         </p>
 
         <Show when={loadError()}>
@@ -261,9 +355,14 @@ export default function SoftCnfGanPanel(props: SoftCnfGanPanelProps) {
                 type="button"
                 class="button secondary"
                 onClick={() => {
-                  setLoadError(null);
-                  loadStarted = false;
-                  void load();
+                  if (variant() === "digit") {
+                    setDigitError(null);
+                    setDigitStarted(false);
+                  } else {
+                    setCatError(null);
+                    setCatStarted(false);
+                  }
+                  void loadVariant(variant());
                 }}
               >
                 Retry
@@ -300,7 +399,9 @@ export default function SoftCnfGanPanel(props: SoftCnfGanPanelProps) {
         <div class="card-heading compact">
           <div>
             <span class="eyebrow">Sample grid</span>
-            <h2>Digit {digit()}</h2>
+            <h2>
+              {variant() === "digit" ? `Digit ${digitChoice()}` : "Cat sketch"}
+            </h2>
           </div>
           <span class="muted">
             {loading()
@@ -318,7 +419,7 @@ export default function SoftCnfGanPanel(props: SoftCnfGanPanelProps) {
                   ? "Loading the soft-CNF GAN…"
                   : loadError()
                     ? "The model could not load."
-                    : "Choose a digit to generate samples."}
+                    : "Generate samples to begin."}
               </p>
             </div>
           }

@@ -156,6 +156,8 @@ export interface OnlyGatesWasmModule {
     clauses: number,
     literals: number,
     inputs: number,
+    codebookSize: number,
+    codeDim: number,
     tauSel: number,
     tauSign: number,
     weightsPointer: number,

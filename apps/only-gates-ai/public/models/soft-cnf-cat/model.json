@@ -1,0 +1,57 @@
+{
+  "format": "only-gates-soft-cnf-gan",
+  "version": 1,
+  "size": 28,
+  "pixels": 784,
+  "latent": 48,
+  "classes": 1,
+  "generator": {
+    "noise": 48,
+    "hidden": 256,
+    "inputs": 49
+  },
+  "decoder": {
+    "m": 32,
+    "k": 8,
+    "inputs": 49,
+    "selection": "dense",
+    "andForm": "geomean",
+    "orForm": "product",
+    "tauSel": 0.1,
+    "tauSign": 0.3,
+    "softOutput": true
+  },
+  "parameterCount": 2549552,
+  "weights": "weights.bin",
+  "metrics": {
+    "ae": {
+      "iou": 0.5361051559448242,
+      "ink": 0.24652890861034393
+    },
+    "decoder": {
+      "iou": 0.507962167263031,
+      "ink": 0.23316411674022675
+    },
+    "gan": {
+      "ink": 0.24668365716934204,
+      "diversity": 0.2560689449310303,
+      "unique_codes": 10
+    }
+  },
+  "training": {
+    "train": 30000,
+    "aeEpochs": 60,
+    "decoderEpochs": 80,
+    "ganEpochs": 250,
+    "decoderLr": 0.005,
+    "ganLr": 0.0002,
+    "cnfM": 32,
+    "cnfK": 8,
+    "seed": 0
+  },
+  "meta": {
+    "name": "soft-cnf-gan",
+    "source": "MNIST binarised at 0.25, class-conditional 32-bit code.",
+    "license": "MNIST-derived weights produced by this repository."
+  }
+}

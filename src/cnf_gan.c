@@ -14,6 +14,9 @@ struct CnfGan {
   int literals;
   int inputs;
 
+  int codebook_size;
+  int code_dim;
+
   float tau_sel;
   float tau_sign;
 
@@ -23,6 +26,9 @@ struct CnfGan {
   float *gen_b2;
   float *gen_w3;
   float *gen_b3;
+
+  /* Optional codebook for VQ mode (codebook_size * code_dim). NULL in dense mode. */
+  float *codebook;
 
   /* Decoder coefficients folded from sel/sign and the evaluation temperatures:
    *   effective = a + b * u
@@ -36,6 +42,9 @@ struct CnfGan {
   float *logits;
   float *u;
   float *out;
+
+  /* Softmax scratch for codebook sampling. */
+  float *probs;
 };
 
 static float sigmoidf_stable(float x) {
@@ -106,6 +115,7 @@ static void linear(const float *weights, const float *bias, const float *input,
 
 CnfGan *cnf_gan_create(int pixels, int latent, int classes, int noise,
                        int hidden, int clauses, int literals, int inputs,
+                       int codebook_size, int code_dim,
                        float tau_sel, float tau_sign, const float *weights) {
   if (!weights || pixels <= 0 || latent <= 0 || classes <= 0 || noise <= 0 ||
       hidden <= 0 || clauses <= 0 || literals <= 0 || inputs <= 0) {
@@ -114,17 +124,23 @@ CnfGan *cnf_gan_create(int pixels, int latent, int classes, int noise,
   if (tau_sel <= 0.0f || tau_sign <= 0.0f) {
     return NULL;
   }
+  int vq = codebook_size > 0;
+  int gen_out = vq ? codebook_size : latent;
   int gen_input = noise + classes;
   int gen_w1_len = multiply_lengths(hidden, gen_input);
   int gen_w2_len = multiply_lengths(hidden, hidden);
-  int gen_w3_len = multiply_lengths(latent, hidden);
-  int decision_len = multiply_lengths(pixels, clauses);
+  int gen_w3_len = multiply_lengths(gen_out, hidden);
   int coefficient_len = 0;
+  int decision_len = multiply_lengths(pixels, clauses);
   if (decision_len > 0) {
     coefficient_len = multiply_lengths(decision_len, inputs);
   }
+  int codebook_len = vq ? multiply_lengths(codebook_size, code_dim) : 0;
   if (gen_w1_len <= 0 || gen_w2_len <= 0 || gen_w3_len <= 0 ||
       coefficient_len <= 0) {
+    return NULL;
+  }
+  if (vq && codebook_len <= 0) {
     return NULL;
   }
 
@@ -140,6 +156,8 @@ CnfGan *cnf_gan_create(int pixels, int latent, int classes, int noise,
   model->clauses = clauses;
   model->literals = literals;
   model->inputs = inputs;
+  model->codebook_size = codebook_size;
+  model->code_dim = vq ? code_dim : latent;
   model->tau_sel = tau_sel;
   model->tau_sign = tau_sign;
 
@@ -154,8 +172,14 @@ CnfGan *cnf_gan_create(int pixels, int latent, int classes, int noise,
   cursor += hidden;
   model->gen_w3 = copy_floats(cursor, gen_w3_len);
   cursor += gen_w3_len;
-  model->gen_b3 = copy_floats(cursor, latent);
-  cursor += latent;
+  model->gen_b3 = copy_floats(cursor, gen_out);
+  cursor += gen_out;
+
+  if (vq) {
+    model->codebook = copy_floats(cursor, codebook_len);
+    cursor += codebook_len;
+    model->probs = (float *)malloc((size_t)codebook_size * sizeof(float));
+  }
 
   const float *sel = cursor;
   const float *sign = sel + coefficient_len;
@@ -165,7 +189,7 @@ CnfGan *cnf_gan_create(int pixels, int latent, int classes, int noise,
   model->gen_in = (float *)malloc((size_t)(noise + classes) * sizeof(float));
   model->hidden1 = (float *)malloc((size_t)hidden * sizeof(float));
   model->hidden2 = (float *)malloc((size_t)hidden * sizeof(float));
-  model->logits = (float *)malloc((size_t)latent * sizeof(float));
+  model->logits = (float *)malloc((size_t)gen_out * sizeof(float));
   model->u = (float *)malloc((size_t)inputs * sizeof(float));
   model->out = (float *)malloc((size_t)pixels * sizeof(float));
 
@@ -173,6 +197,10 @@ CnfGan *cnf_gan_create(int pixels, int latent, int classes, int noise,
       !model->gen_w3 || !model->gen_b3 || !model->a || !model->b ||
       !model->gen_in || !model->hidden1 || !model->hidden2 || !model->logits ||
       !model->u || !model->out) {
+    cnf_gan_destroy(model);
+    return NULL;
+  }
+  if (vq && (!model->codebook || !model->probs)) {
     cnf_gan_destroy(model);
     return NULL;
   }
@@ -196,6 +224,7 @@ void cnf_gan_destroy(CnfGan *model) {
   free(model->gen_b2);
   free(model->gen_w3);
   free(model->gen_b3);
+  free(model->codebook);
   free(model->a);
   free(model->b);
   free(model->gen_in);
@@ -204,6 +233,7 @@ void cnf_gan_destroy(CnfGan *model) {
   free(model->logits);
   free(model->u);
   free(model->out);
+  free(model->probs);
   free(model);
 }
 
@@ -237,18 +267,56 @@ int cnf_gan_generate(CnfGan *model, int class_id, uint32_t seed) {
     }
   }
   linear(model->gen_w3, model->gen_b3, model->hidden2, model->logits,
-         model->latent, model->hidden);
+         model->codebook_size > 0 ? model->codebook_size : model->latent,
+         model->hidden);
 
-  /* Bernoulli code: the bits the frozen encoder would have produced. */
-  for (int i = 0; i < model->latent; i++) {
-    model->u[i] = random_uniform(&rng) < sigmoidf_stable(model->logits[i])
-                      ? 1.0f
-                      : 0.0f;
+  int vq = model->codebook_size > 0;
+  if (vq) {
+    /* Softmax over codebook entries. */
+    int k = model->codebook_size;
+    float maxv = model->logits[0];
+    for (int i = 1; i < k; i++) {
+      if (model->logits[i] > maxv) {
+        maxv = model->logits[i];
+      }
+    }
+    float sum = 0.0f;
+    for (int i = 0; i < k; i++) {
+      model->probs[i] = expf(model->logits[i] - maxv);
+      sum += model->probs[i];
+    }
+    for (int i = 0; i < k; i++) {
+      model->probs[i] /= sum;
+    }
+    /* Sample an index. */
+    float r = random_uniform(&rng);
+    float cum = 0.0f;
+    int idx = k - 1;
+    for (int i = 0; i < k; i++) {
+      cum += model->probs[i];
+      if (r < cum) {
+        idx = i;
+        break;
+      }
+    }
+    /* Look up the codebook vector. */
+    const float *code = model->codebook + (size_t)idx * (size_t)model->code_dim;
+    for (int i = 0; i < model->code_dim; i++) {
+      model->u[i] = code[i];
+    }
+  } else {
+    /* Dense latent: Bernoulli bits. */
+    for (int i = 0; i < model->latent; i++) {
+      model->u[i] = random_uniform(&rng) < sigmoidf_stable(model->logits[i])
+                        ? 1.0f
+                        : 0.0f;
+    }
   }
+  int code_dim = vq ? model->code_dim : model->latent;
   for (int i = 0; i < model->classes; i++) {
-    model->u[model->latent + i] = 0.0f;
+    model->u[code_dim + i] = 0.0f;
   }
-  model->u[model->latent + class_id] = 1.0f;
+  model->u[code_dim + class_id] = 1.0f;
 
   const int inputs = model->inputs;
   const int clauses = model->clauses;
