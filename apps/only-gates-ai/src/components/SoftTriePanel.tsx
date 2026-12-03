@@ -227,6 +227,21 @@ export default function SoftTriePanel(props: SoftTriePanelProps) {
         tab.
       </p>
 
+      <label class="luau-field">
+        Prelude (editable)
+        <textarea
+          rows={3}
+          value={prelude()}
+          disabled={generating()}
+          onInput={(event) => setPrelude(event.currentTarget.value)}
+          spellcheck={false}
+        />
+        <span class="muted">
+          Prepended when you press Run. The generated snippet may reference
+          these arrays.
+        </span>
+      </label>
+
       <div class="luau-presets">
         <span class="muted">Examples:</span>
         <For each={WRITE_PRESETS}>
@@ -253,21 +268,6 @@ export default function SoftTriePanel(props: SoftTriePanelProps) {
           onKeyDown={handleKeyDown}
           placeholder="Write a for loop in Luau that runs from 1 to 50 and prints every number."
         />
-      </label>
-
-      <label class="luau-field">
-        Prelude (editable)
-        <textarea
-          rows={3}
-          value={prelude()}
-          disabled={generating()}
-          onInput={(event) => setPrelude(event.currentTarget.value)}
-          spellcheck={false}
-        />
-        <span class="muted">
-          Prepended when you press Run. The generated snippet may reference
-          these arrays.
-        </span>
       </label>
 
       <div class="button-row">
