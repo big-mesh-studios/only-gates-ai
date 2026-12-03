@@ -10,6 +10,7 @@ export interface EmscriptenModuleOptions {
 /** Raw functions and memory views exposed by the C module. */
 export interface OnlyGatesWasmModule {
   readonly HEAPU8: Uint8Array;
+  readonly HEAPU16: Uint16Array;
   readonly HEAP32: Int32Array;
   readonly HEAPF32: Float32Array;
 
@@ -105,6 +106,25 @@ export interface OnlyGatesWasmModule {
     totalSteps: number,
   ): number;
   _tiny_gpt_reset_cache(model: number): void;
+  /* Soft context trie */
+  _soft_trie_load(dataPointer: number, length: number): number;
+  _soft_trie_unload(): void;
+  _soft_trie_intent_count(): number;
+  _soft_trie_route(textPointer: number): number;
+  _soft_trie_generate(
+    intent: number,
+    promptPointer: number,
+    promptLength: number,
+    bannedPointer: number,
+    bannedLength: number,
+    maxNew: number,
+    seed: number,
+    greedy: number,
+    endToken: number,
+    outPointer: number,
+    outCapacity: number,
+  ): number;
+
   _tiny_gpt_logits(model: number): number;
   _tiny_gpt_logits_row(model: number, position: number): number;
   _tiny_gpt_buffer(model: number, which: number): number;

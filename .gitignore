@@ -19,6 +19,10 @@ Makefile
 *.a
 *.wasm
 
+# Vendored Luau VM used by the soft-trie Run button (source is MIT; see
+# apps/only-gates-ai/src/lib/luauRuntime/README.md)
+!apps/only-gates-ai/src/lib/luauRuntime/dist/luau.wasm
+
 # Resumable Integer GPT training output
 /tiny-gpt-solid2-out/
 __pycache__/

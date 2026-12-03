@@ -18,6 +18,7 @@ import IntegerGptPanel from "./components/IntegerGptPanel";
 import LanguageModelPanel from "./components/LanguageModelPanel";
 import LivePrediction from "./components/LivePrediction";
 import LuauPanel from "./components/LuauPanel";
+import SoftTriePanel from "./components/SoftTriePanel";
 import LuauQaPanel from "./components/LuauQaPanel";
 import MaskedDiffusionPanel from "./components/MaskedDiffusionPanel";
 import ModelStoragePanel from "./components/ModelStoragePanel";
@@ -115,6 +116,7 @@ export default function App() {
     | "language"
     | "integer"
     | "luau"
+    | "soft-trie"
     | "luau-qa"
     | "masked"
     | "cnf-gan"
@@ -955,8 +957,8 @@ export default function App() {
             <p>
               Draw a symbol and grow a forest of boolean circuits, or train a
               tiny binary language model on your own text. Luau demos show
-              integer transformers and a masked-diffusion denoiser running in
-              WASM.
+              integer transformers, a soft context trie, and a masked-diffusion
+              denoiser running in WASM.
             </p>
           </div>
         </div>
@@ -1040,6 +1042,15 @@ export default function App() {
           onClick={() => setActiveTab("luau")}
         >
           Luau
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab() === "soft-trie" ? "true" : "false"}
+          class={{ active: activeTab() === "soft-trie" }}
+          onClick={() => setActiveTab("soft-trie")}
+        >
+          Soft trie
         </button>
         <button
           type="button"
@@ -1260,6 +1271,10 @@ export default function App() {
         <LuauPanel active={activeTab() === "luau"} />
       </div>
 
+      <div class="tab-panel" hidden={activeTab() !== "soft-trie"}>
+        <SoftTriePanel active={activeTab() === "soft-trie"} />
+      </div>
+
       <div class="tab-panel" hidden={activeTab() !== "luau-qa"}>
         <LuauQaPanel />
       </div>
@@ -1342,6 +1357,18 @@ export default function App() {
             <span>
               Generated code is shown for reading and copying. It is not
               executed in the browser; run it in the Luau CLI or Roblox Studio.
+            </span>
+          </Match>
+          <Match when={activeTab() === "soft-trie"}>
+            <span>
+              A research alternative to the Luau GPT: 21 per-intent context
+              tries with integer counts and a Q16 intent router. The generated
+              snippet runs in a sandboxed Luau WASM VM with an editable
+              prelude.
+            </span>
+            <span>
+              Everything stays in this browser tab; no code is uploaded or
+              executed outside the sandbox.
             </span>
           </Match>
           <Match when={activeTab() === "symbols"}>
