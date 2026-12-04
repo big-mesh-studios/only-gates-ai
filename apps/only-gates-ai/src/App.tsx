@@ -11,6 +11,7 @@ import {
 import { createOnlyGatesAI, type OnlyGatesAI } from "@only-gates-ai/core";
 import type { ForestLabelSource } from "@only-gates-ai/compiler";
 
+import ChatTreePanel from "./components/ChatTreePanel";
 import CompileDialog from "./components/CompileDialog";
 import DrawingPad from "./components/DrawingPad";
 import DigitsPanel from "./components/DigitsPanel";
@@ -117,6 +118,7 @@ export default function App() {
     | "integer"
     | "luau"
     | "soft-trie"
+    | "chat-tree"
     | "luau-qa"
     | "masked"
     | "cnf-gan"
@@ -1055,6 +1057,15 @@ export default function App() {
         <button
           type="button"
           role="tab"
+          aria-selected={activeTab() === "chat-tree" ? "true" : "false"}
+          class={{ active: activeTab() === "chat-tree" }}
+          onClick={() => setActiveTab("chat-tree")}
+        >
+          Chat Tree
+        </button>
+        <button
+          type="button"
+          role="tab"
           aria-selected={activeTab() === "luau-qa" ? "true" : "false"}
           class={{ active: activeTab() === "luau-qa" }}
           onClick={() => setActiveTab("luau-qa")}
@@ -1275,6 +1286,10 @@ export default function App() {
         <SoftTriePanel active={activeTab() === "soft-trie"} />
       </div>
 
+      <div class="tab-panel" hidden={activeTab() !== "chat-tree"}>
+        <ChatTreePanel active={activeTab() === "chat-tree"} />
+      </div>
+
       <div class="tab-panel" hidden={activeTab() !== "luau-qa"}>
         <LuauQaPanel />
       </div>
@@ -1339,6 +1354,18 @@ export default function App() {
             <span>
               Trained on the same Luau corpus as the tiny GPT. Everything runs
               locally in this browser tab; nothing is uploaded.
+            </span>
+          </Match>
+          <Match when={activeTab() === "chat-tree"}>
+            <span>
+              Chat Tree retrieves answers from 1,200 OpenHermes prompts that a
+              Qwen2.5-7B teacher answered and paraphrased on a Colab T4. The
+              prompt paraphrase, topic route, and 256-bit Word2Bits scores are
+              shown as ranked branches.
+            </span>
+            <span>
+              Inference is lexical + XOR/popcount retrieval in this browser tab;
+              no transformer or generated text runs at chat time.
             </span>
           </Match>
           <Match when={activeTab() === "luau-qa"}>

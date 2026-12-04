@@ -1,0 +1,9 @@
+data/
+artifacts/
+build/
+__pycache__/
+*.u16
+*.u32
+*.bin
+*.gz
+*.zst
