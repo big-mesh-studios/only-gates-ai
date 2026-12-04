@@ -189,11 +189,25 @@ The teacher corpus is much stronger when it **is** the index. Indexing the
 code 97.5%, math 97.5%, factual 93.6%, other 91.7%, general 83.6%, writing
 76.6%.
 
-That is the basis for the new **Chat Tree** web tab: 2,373 documents,
-9,315-word/256-bit vocabulary, **2.3 MB** of static assets, and lexical +
-XOR/popcount retrieval entirely in the browser. It is an honest retrieval demo,
-not a generator; arbitrary prompts outside the 1,200 teacher topics still
-produce near-miss branches.
+The **Chat Tree** tab now ships a hybrid index: 10k OpenHermes pairs plus the
+1,200 teacher prompts and paraphrases, **11,701 documents**, a 25,107-word /
+256-bit vocabulary, **17.3 MB** of static assets, and lexical + XOR/popcount
+retrieval entirely in the browser.
+
+Generalization was measured on 240 prompts held out by whole prompt id. The
+teacher-only index is too sparse; a 10k base index is the precision sweet spot:
+
+| Index | Overall F1 | F1 @ conf≥0.5 | Coverage @0.5 |
+|---|---:|---:|---:|
+| 960 teacher prompts | 0.088 | 0.232 | 3.3% |
+| 10k OpenHermes base | 0.084 | 0.428 | 8.0% |
+| 10k base + 960 teacher | 0.091 | **0.452** | 8.0% |
+| 80k OpenHermes base | **0.117** | 0.314 | **18.0%** |
+
+At a 0.45 confidence threshold the hybrid tab answers exact prompts at 100%,
+answers “reverse a list in Python” at 83%, and abstains on “center a div in
+CSS” (42%) and “capital of Australia” (43%). This is still retrieval, not
+generation, but it no longer guesses when the corpus is out of scope.
 
 ## Conclusion
 
@@ -213,10 +227,11 @@ produce near-miss branches.
 lever.** Expanding Word2Bits from 4k/64 to 400k/256 raised content coverage
 34% → 86% and first-100 F1 0.139 → 0.167 without any matmul. The Qwen teacher
 then produced 1,200 concise answers + 1,173 paraphrases in ~21 T4 minutes; that
-is enough for a 2.3 MB in-browser Chat Tree with 90.3% paraphrase hit@1 on its
-own corpus, but only 1.4% of an 82k index, so it does not fix the 80k retrieval
-result. A 10k+ teacher set or a learned reranker is the next lever if the 80k
-corpus is the target. Do not build a 1 GB trie for this.
+is enough for a 2.3 MB teacher-only demo with 90.3% paraphrase hit@1, and for a
+17.3 MB hybrid demo with 11,701 docs that reaches ~0.45 F1 at 8% coverage on
+held-out prompts. The 10k-vs-960 comparison shows data coverage is the main
+lever; a 10k+ teacher set and a learned reranker are next. Do not build a 1 GB
+trie for this.
 
 ## Reproduce
 

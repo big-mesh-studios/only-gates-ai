@@ -19,6 +19,14 @@ interface Message {
   readonly text: string;
   readonly turn: number;
   readonly branch?: ChatTreeBranch;
+  readonly abstained?: boolean;
+  readonly lowConfidence?: boolean;
+}
+
+function originLabel(origin: string): string {
+  if (origin === "base") return "OpenHermes";
+  if (origin === "paraphrase") return "paraphrase";
+  return "teacher";
 }
 
 function confidenceLabel(value: number): string {
@@ -35,12 +43,17 @@ function BranchCard(props: {
   readonly branch: ChatTreeBranch;
   readonly index: number;
   readonly selected: boolean;
+  readonly lowConfidence: boolean;
   readonly onChoose: () => void;
 }) {
   const branch = () => props.branch;
   return (
     <article
-      class={{ "chat-tree-branch": true, selected: props.selected }}
+      class={{
+        "chat-tree-branch": true,
+        selected: props.selected,
+        "low-confidence": props.lowConfidence,
+      }}
       role="button"
       tabindex="0"
       aria-pressed={props.selected ? "true" : "false"}
@@ -55,7 +68,7 @@ function BranchCard(props: {
       <div class="chat-tree-branch-head">
         <span class="chat-tree-rank">#{props.index + 1}</span>
         <span class="chat-tree-group">{branch().doc.group}</span>
-        <span class="chat-tree-origin">{branch().doc.origin}</span>
+        <span class="chat-tree-origin">{originLabel(branch().doc.origin)}</span>
         <span class="chat-tree-score">{Math.round(branch().score)}</span>
       </div>
       <p class="chat-tree-branch-prompt">{branch().doc.prompt}</p>
@@ -73,6 +86,9 @@ function BranchCard(props: {
       <Show when={props.selected}>
         <span class="chat-tree-chosen">showing this answer</span>
       </Show>
+      <Show when={props.lowConfidence}>
+        <span class="chat-tree-warning">low-confidence branch</span>
+      </Show>
     </article>
   );
 }
@@ -87,6 +103,8 @@ export default function ChatTreePanel(props: ChatTreePanelProps) {
   const [selected, setSelected] = createSignal(0);
   const [turn, setTurn] = createSignal(0);
   const [busy, setBusy] = createSignal(false);
+  const abstainThreshold = (): number =>
+    index()?.manifest.abstainThreshold ?? 0.4;
   let loadStarted = false;
 
   createEffect(
@@ -117,21 +135,27 @@ export default function ChatTreePanel(props: ChatTreePanelProps) {
       words <= 3 && previousUser ? `${previousUser.text} ${text}` : text;
     const result = current.search(query, 5);
     const best = result.branches[0];
+    const threshold = current.manifest.abstainThreshold ?? 0.4;
+    const abstained = !best || result.confidence < threshold;
     const nextTurn = turn() + 1;
     setTurn(nextTurn);
-    const assistant: Message = best
+    const assistant: Message = abstained
       ? {
+          role: "assistant",
+          text: best
+            ? "I don't have a confident branch for that. The closest branches " +
+              "are shown as low-confidence guesses; pick one to inspect it, " +
+              "but treat it as a guess."
+            : "No branch matched this message. Try rephrasing it with words " +
+              "from the topic, or reset and pick a suggested prompt.",
+          turn: nextTurn,
+          abstained: true,
+        }
+      : {
           role: "assistant",
           text: best.doc.answer,
           turn: nextTurn,
           branch: best,
-        }
-      : {
-          role: "assistant",
-          text:
-            "No branch matched this message. Try rephrasing it with words from " +
-            "the topic, or reset and pick a suggested prompt.",
-          turn: nextTurn,
         };
     setMessages((items) => [
       ...items,
@@ -152,7 +176,13 @@ export default function ChatTreePanel(props: ChatTreePanelProps) {
       }
       return [
         ...items.slice(0, -1),
-        { ...last, text: branch.doc.answer, branch },
+        {
+          ...last,
+          text: branch.doc.answer,
+          branch,
+          abstained: false,
+          lowConfidence: Boolean(last.abstained || last.lowConfidence),
+        },
       ];
     });
   };
@@ -169,13 +199,14 @@ export default function ChatTreePanel(props: ChatTreePanelProps) {
     <section class="chat-tree">
       <div class="card chat-tree-header">
         <div>
-          <span class="eyebrow">Qwen-distilled retrieval · 2.3 MB local asset</span>
+          <span class="eyebrow">Hybrid retrieval · 17 MB local index</span>
           <h2>Chat Tree</h2>
           <p class="hint">
-            Each reply is a branch chosen from teacher-distilled question/answer
-            pairs. The tree shows the prompt paraphrase, topic route, and the
-            lexical + 256-bit Word2Bits scores behind the choice. No transformer
-            runs in this tab.
+            Each reply is a branch chosen from 10k OpenHermes pairs plus 1,200
+            Qwen-distilled teacher prompts. The tree shows the prompt
+            paraphrase, topic route, and the lexical + 256-bit Word2Bits scores
+            behind the choice. When confidence is low it abstains instead of
+            guessing. No transformer runs in this tab.
           </p>
         </div>
         <div class="chat-tree-stats">
@@ -190,7 +221,7 @@ export default function ChatTreePanel(props: ChatTreePanelProps) {
                 </span>
                 <span>
                   <strong>{(loaded().manifest.paraphraseTop1 * 100).toFixed(0)}%</strong>{" "}
-                  paraphrase hit@1
+                  teacher paraphrase
                 </span>
               </>
             )}
@@ -225,9 +256,9 @@ export default function ChatTreePanel(props: ChatTreePanelProps) {
                 <div class="chat-tree-empty">
                   <p>
                     Ask a question, or start from a suggestion. The answer is
-                    retrieved from 1,200 Qwen-distilled prompts, not generated,
-                    so it stays predictable and offline. Nearby phrasings show
-                    up as branches in the tree beside the conversation.
+                    retrieved from a local hybrid index, not generated, so it
+                    stays predictable and offline. Nearby phrasings show up as
+                    branches in the tree beside the conversation.
                   </p>
                   <div class="chat-tree-chips">
                     <For each={CHAT_TREE_SUGGESTIONS}>
@@ -247,7 +278,13 @@ export default function ChatTreePanel(props: ChatTreePanelProps) {
             >
               <For each={messages()}>
                 {(message) => (
-                  <div class={{ "chat-tree-message": true, [message.role]: true }}>
+                  <div
+                    class={{
+                      "chat-tree-message": true,
+                      [message.role]: true,
+                      abstained: Boolean(message.abstained),
+                    }}
+                  >
                     <span class="chat-tree-role">
                       {message.role === "user" ? "you" : "chat tree"}
                     </span>
@@ -256,9 +293,20 @@ export default function ChatTreePanel(props: ChatTreePanelProps) {
                       {(branch) => (
                         <small>
                           score {Math.round(branch().score)} ·{" "}
-                          {branch().doc.group} · {branch().doc.origin}
+                          {branch().doc.group} ·{" "}
+                          {originLabel(branch().doc.origin)}
                         </small>
                       )}
+                    </Show>
+                    <Show when={message.abstained}>
+                      <small class="chat-tree-warning">
+                        abstained · below the confidence threshold
+                      </small>
+                    </Show>
+                    <Show when={message.lowConfidence}>
+                      <small class="chat-tree-warning">
+                        low-confidence branch chosen
+                      </small>
                     </Show>
                   </div>
                 )}
@@ -295,9 +343,16 @@ export default function ChatTreePanel(props: ChatTreePanelProps) {
             <span class="eyebrow">Retrieval tree</span>
             <Show when={tree()}>
               {(result) => (
-                <span class="chat-tree-confidence">
-                  {confidenceLabel(result().confidence)} ·{" "}
-                  {Math.round(result().confidence * 100)}%
+                <span
+                  class={{
+                    "chat-tree-confidence": true,
+                    abstained: result().confidence < abstainThreshold(),
+                  }}
+                >
+                  {result().confidence < abstainThreshold()
+                    ? "abstained"
+                    : confidenceLabel(result().confidence)}{" "}
+                  · {Math.round(result().confidence * 100)}%
                 </span>
               )}
             </Show>
@@ -332,8 +387,9 @@ export default function ChatTreePanel(props: ChatTreePanelProps) {
                   when={result().branches.length > 0}
                   fallback={
                     <p class="hint">
-                      No candidate branch cleared the score floor. The corpus
-                      answers 1,200 teacher prompts; try a nearby phrasing.
+                      No candidate branch cleared the score floor. The hybrid
+                      index covers 10k OpenHermes prompts plus the teacher
+                      corpus; try a nearby phrasing.
                     </p>
                   }
                 >
@@ -345,6 +401,9 @@ export default function ChatTreePanel(props: ChatTreePanelProps) {
                             branch={branch}
                             index={position()}
                             selected={selected() === position()}
+                            lowConfidence={
+                              result().confidence < abstainThreshold()
+                            }
                             onChoose={() => chooseBranch(branch, position())}
                           />
                         </li>

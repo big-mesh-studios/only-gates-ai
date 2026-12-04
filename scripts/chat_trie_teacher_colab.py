@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
-"""Distil Qwen2.5-7B answers and paraphrases for the chat-trie corpus on a T4.
+"""Distil Qwen2.5 answers and paraphrases for the chat-trie corpus on a T4.
 
-For every prompt the teacher writes two things:
+For every prompt the teacher writes:
 
 * a concise answer, and
-* a self-contained paraphrase of the request (no answer, same intent).
+* one or more self-contained paraphrases of the request (no answer, same
+  intent).
 
-The paraphrase is the important half: it widens prompt coverage so lexical +
-Word2Bits retrieval can match a user prompt against several surface forms.
+The paraphrases are the important half: they widen prompt coverage so lexical +
+Word2Bits retrieval can match a user prompt against several surface forms. A
+smaller teacher (Qwen2.5-3B/1.5B GPTQ) can generate these in bulk; set
+``MODEL`` and ``PARAPHRASES`` accordingly.
 
 Typical Colab CLI flow (T4 is required):
 
@@ -21,7 +24,8 @@ Typical Colab CLI flow (T4 is required):
       --env SMOKE=1 --env VLLM_ENABLE_V1_MULTIPROCESSING=0 \
       --env OUT=/content/chat-teacher/smoke.jsonl --timeout 1800
     colab exec -s chat-teacher -f scripts/chat_trie_teacher_colab.py \
-      --env SHARD=0/2 --env VLLM_ENABLE_V1_MULTIPROCESSING=0 \
+      --env SHARD=0/2 --env PARAPHRASES=3 \
+      --env VLLM_ENABLE_V1_MULTIPROCESSING=0 \
       --env OUT=/content/chat-teacher/pairs-0.jsonl --timeout 7200
     colab download /content/chat-teacher/pairs-0.jsonl \
       experiments/chat_trie/data/teacher-pairs-0.jsonl -s chat-teacher
@@ -30,8 +34,8 @@ Restart the kernel between shards to release the ~5 GB vLLM allocation:
 ``colab restart-kernel -s chat-teacher``.
 
 The script is resumable: re-running appends only prompts that do not already
-have both an answer and a paraphrase. ``BACKEND=auto`` tries vLLM first and
-falls back to Transformers + bitsandbytes 4-bit.
+have an answer. ``BACKEND=auto`` tries vLLM first and falls back to
+Transformers + bitsandbytes 4-bit.
 """
 
 from __future__ import annotations
@@ -55,6 +59,7 @@ ENV_DEFAULTS = {
     "LIMIT": "0",
     "MAX_NEW": "256",
     "PARAPHRASE_MAX_NEW": "160",
+    "PARAPHRASES": "1",
     "BATCH": "8",
     "TEMPERATURE": "0.7",
     "TOP_P": "0.9",
@@ -262,6 +267,7 @@ def run_vllm(
         temperature=args.temperature,
         top_p=args.top_p,
         max_tokens=args.paraphrase_max_new,
+        n=max(1, args.paraphrases),
     )
     tokenizer = llm.get_tokenizer()
     pending = [row for row in rows if str(row.get("id", "")) not in done]
@@ -283,22 +289,33 @@ def run_vllm(
 
         for row, answer_out, paraphrase_out in zip(batch, answers, paraphrase_outputs):
             answer = clean_generation(answer_out.outputs[0].text)
-            paraphrase = clean_generation(paraphrase_out.outputs[0].text)
             tokens += len(answer_out.outputs[0].token_ids)
-            tokens += len(paraphrase_out.outputs[0].token_ids)
             if not answer:
                 skipped_answer += 1
                 continue
-            if looks_bad_paraphrase(paraphrase, str(row.get("prompt_text", ""))):
-                paraphrase = ""
-                skipped_paraphrase += 1
+            prompt = str(row.get("prompt_text", ""))
+            paraphrases = []
+            seen_paraphrases = set()
+            for candidate in paraphrase_out.outputs:
+                tokens += len(candidate.token_ids)
+                value = clean_generation(candidate.text)
+                if looks_bad_paraphrase(value, prompt):
+                    skipped_paraphrase += 1
+                    continue
+                key = " ".join(sorted(word_set(value)))
+                if key in seen_paraphrases:
+                    skipped_paraphrase += 1
+                    continue
+                seen_paraphrases.add(key)
+                paraphrases.append(value)
             record = {
                 "id": row.get("id"),
                 "group": row.get("group"),
                 "source": row.get("source"),
                 "prompt_text": row.get("prompt_text"),
                 "answer": answer,
-                "paraphrase": paraphrase,
+                "paraphrase": paraphrases[0] if paraphrases else "",
+                "paraphrases": paraphrases,
                 "model": args.model,
                 "backend": "vllm",
                 "temperature": args.temperature,
@@ -367,7 +384,9 @@ def run_transformers(
     skipped_answer = 0
     skipped_paraphrase = 0
 
-    def generate(prompts: Sequence[str], max_new: int) -> List[str]:
+    def generate(
+        prompts: Sequence[str], max_new: int, num_return_sequences: int = 1
+    ) -> List[str]:
         encoded = tokenizer(
             list(prompts),
             return_tensors="pt",
@@ -377,6 +396,7 @@ def run_transformers(
         ).to(model.device)
         kwargs: Dict[str, object] = {
             "max_new_tokens": max_new,
+            "num_return_sequences": num_return_sequences,
             "pad_token_id": tokenizer.pad_token_id,
             "eos_token_id": tokenizer.eos_token_id,
         }
@@ -402,26 +422,41 @@ def run_transformers(
         answers = generate(
             render_prompts(tokenizer, prompts, "answer"), args.max_new
         )
-        paraphrases = generate(
+        flat_paraphrases = generate(
             render_prompts(tokenizer, prompts, "paraphrase"),
             args.paraphrase_max_new,
+            num_return_sequences=max(1, args.paraphrases),
         )
-        for row, answer, paraphrase in zip(batch, answers, paraphrases):
+        for row_index, (row, answer) in enumerate(zip(batch, answers)):
             answer = clean_generation(answer)
-            paraphrase = clean_generation(paraphrase)
             if not answer:
                 skipped_answer += 1
                 continue
-            if looks_bad_paraphrase(paraphrase, str(row.get("prompt_text", ""))):
-                paraphrase = ""
-                skipped_paraphrase += 1
+            prompt = str(row.get("prompt_text", ""))
+            candidates = flat_paraphrases[
+                row_index * args.paraphrases:(row_index + 1) * args.paraphrases
+            ]
+            paraphrases = []
+            seen_paraphrases = set()
+            for candidate in candidates:
+                value = clean_generation(candidate)
+                if looks_bad_paraphrase(value, prompt):
+                    skipped_paraphrase += 1
+                    continue
+                key = " ".join(sorted(word_set(value)))
+                if key in seen_paraphrases:
+                    skipped_paraphrase += 1
+                    continue
+                seen_paraphrases.add(key)
+                paraphrases.append(value)
             record = {
                 "id": row.get("id"),
                 "group": row.get("group"),
                 "source": row.get("source"),
                 "prompt_text": row.get("prompt_text"),
                 "answer": answer,
-                "paraphrase": paraphrase,
+                "paraphrase": paraphrases[0] if paraphrases else "",
+                "paraphrases": paraphrases,
                 "model": args.model,
                 "backend": "transformers",
                 "loaded_model": model_name,
@@ -459,6 +494,8 @@ def main() -> None:
     parser.add_argument("--max-new", type=int, default=env_int("MAX_NEW"))
     parser.add_argument("--paraphrase-max-new", type=int,
                         default=env_int("PARAPHRASE_MAX_NEW"))
+    parser.add_argument("--paraphrases", type=int,
+                        default=env_int("PARAPHRASES"))
     parser.add_argument("--batch", type=int, default=env_int("BATCH"))
     parser.add_argument("--temperature", type=float, default=env_float("TEMPERATURE"))
     parser.add_argument("--top-p", type=float, default=env_float("TOP_P"))
@@ -476,6 +513,7 @@ def main() -> None:
     args, unknown = parser.parse_known_args()
     if unknown:
         print(f"ignoring kernel arguments: {unknown}", flush=True)
+    args.paraphrases = max(1, args.paraphrases)
 
     device_name = check_gpu(args.allow_other_gpu)
     random.seed(args.seed)

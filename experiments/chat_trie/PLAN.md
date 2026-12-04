@@ -2,7 +2,9 @@
 
 Status: Phase 0/1 complete; semantic retrieval added; Qwen-7B teacher run
 complete (1,200 answers + 1,173 paraphrases in ~21 T4 minutes); Chat Tree web
-tab shipped.
+tab shipped. The next phase is tracked in `GENERALIZATION_PLAN.md`: unseen
+prompt splits, answer fields, token-level MaxSim, a larger checkpointed teacher
+set, an integer reranker, and calibrated abstention.
 
 25M-token OpenHermes + source-router reranker did **not** produce useful chat
 (mean token F1 ~0.17). Expanding Word2Bits from 4k/64 to 400k/256 raised content

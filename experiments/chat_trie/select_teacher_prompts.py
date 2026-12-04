@@ -22,6 +22,11 @@ sys.path.insert(0, str(HERE))
 from source_router import group_for  # noqa: E402
 from tokenize_sample import iter_jsonl  # noqa: E402
 
+def normalize_prompt(text: str) -> str:
+    """Whitespace-insensitive key for exclusion/leak checks."""
+    return " ".join(str(text).split())
+
+
 DEFAULT_QUOTAS = {
     "factual": 350,
     "general": 350,
@@ -41,7 +46,24 @@ def main() -> None:
                         default=HERE / "data" / "teacher-prompts.jsonl")
     parser.add_argument("--rows", type=int, default=1200)
     parser.add_argument("--seed", type=int, default=1337)
+    parser.add_argument("--exclude", type=Path, nargs="+", default=[],
+                        help="JSONL files whose prompt_text should be skipped")
+    parser.add_argument("--exclude-eval", type=Path, default=None,
+                        help="eval JSONL whose prompt_text should be skipped")
     args = parser.parse_args()
+
+    excluded = set()
+    for path in args.exclude:
+        for row in iter_jsonl(path):
+            text = normalize_prompt(row.get("prompt_text", ""))
+            if text:
+                excluded.add(text)
+    if args.exclude_eval is not None:
+        for row in iter_jsonl(args.exclude_eval):
+            text = normalize_prompt(row.get("prompt_text", ""))
+            if text:
+                excluded.add(text)
+    print(f"excluding {len(excluded):,} prompt texts")
 
     quotas = dict(DEFAULT_QUOTAS)
     scale = args.rows / sum(quotas.values())
@@ -51,9 +73,10 @@ def main() -> None:
     seen = set()
     for pair in iter_jsonl(args.pairs):
         text = pair.get("prompt_text", "").strip()
-        if not (20 <= len(text) <= 1500) or text in seen:
+        key = normalize_prompt(text)
+        if not (20 <= len(text) <= 1500) or key in seen or key in excluded:
             continue
-        seen.add(text)
+        seen.add(key)
         group = group_for(pair.get("source", "unknown"), text)
         by_group[group].append({
             "id": pair.get("id") or f"{group}-{len(by_group[group])}",

@@ -3234,6 +3234,10 @@ input:disabled {
   white-space: nowrap;
 }
 
+.chat-tree-confidence.abstained {
+  color: #f2cc60;
+}
+
 .chat-tree-branches {
   display: flex;
   flex-direction: column;
@@ -3357,6 +3361,27 @@ input:disabled {
   margin-top: 8px;
   color: var(--accent);
   font-size: 0.66rem;
+}
+
+.chat-tree-warning {
+  display: block;
+  margin-top: 6px;
+  color: #f2cc60;
+  font-size: 0.66rem;
+}
+
+.chat-tree-branch.low-confidence {
+  border-style: dashed;
+  opacity: 0.72;
+}
+
+.chat-tree-branch.low-confidence.selected {
+  opacity: 1;
+}
+
+.chat-tree-message.abstained {
+  border-color: rgba(242, 204, 96, 0.35);
+  background: rgba(242, 204, 96, 0.06);
 }
 
 @media (max-width: 980px) {

@@ -1358,14 +1358,15 @@ export default function App() {
           </Match>
           <Match when={activeTab() === "chat-tree"}>
             <span>
-              Chat Tree retrieves answers from 1,200 OpenHermes prompts that a
-              Qwen2.5-7B teacher answered and paraphrased on a Colab T4. The
-              prompt paraphrase, topic route, and 256-bit Word2Bits scores are
-              shown as ranked branches.
+              Chat Tree retrieves answers from 10k OpenHermes pairs plus 1,200
+              prompts that a Qwen2.5-7B teacher answered and paraphrased on a
+              Colab T4. The prompt paraphrase, topic route, and 256-bit
+              Word2Bits scores are shown as ranked branches.
             </span>
             <span>
               Inference is lexical + XOR/popcount retrieval in this browser tab;
-              no transformer or generated text runs at chat time.
+              no transformer or generated text runs at chat time. Low-confidence
+              queries abstain instead of guessing.
             </span>
           </Match>
           <Match when={activeTab() === "luau-qa"}>

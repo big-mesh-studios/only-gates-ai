@@ -20,13 +20,17 @@ export interface ChatTreeManifest {
   readonly groupCount: number;
   readonly topK: number;
   readonly paraphraseTop1: number;
+  readonly abstainThreshold: number;
+  readonly teacherDocs?: number;
+  readonly baseDocs?: number;
+  readonly retrievalEval?: Readonly<Record<string, number>>;
   readonly notes: string;
 }
 
 interface RawDoc {
   readonly id: string;
   readonly g: string;
-  readonly o: "prompt" | "paraphrase";
+  readonly o: "prompt" | "paraphrase" | "base";
   readonly p: string;
   readonly a: string;
   readonly t: readonly number[];
@@ -36,7 +40,7 @@ interface RawDoc {
 export interface ChatTreeDoc {
   readonly id: string;
   readonly group: string;
-  readonly origin: "prompt" | "paraphrase";
+  readonly origin: "prompt" | "paraphrase" | "base";
   readonly prompt: string;
   readonly answer: string;
 }

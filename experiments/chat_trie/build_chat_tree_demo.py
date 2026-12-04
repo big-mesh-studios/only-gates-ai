@@ -29,8 +29,13 @@ from typing import Dict, List
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+from source_router import group_for  # noqa: E402
 from spike_sa import STOPWORDS, content_terms, semantic_signature  # noqa: E402
 from word2bits import load_asset  # noqa: E402
+
+
+def normalize_prompt(text: str) -> str:
+    return " ".join(str(text).split())
 
 
 def main() -> None:
@@ -43,9 +48,13 @@ def main() -> None:
     parser.add_argument("--out", type=Path,
                         default=HERE.parent.parent / "apps" / "only-gates-ai"
                         / "public" / "models" / "chat-tree")
+    parser.add_argument("--base-pairs", type=Path, default=None,
+                        help="optional OpenHermes pairs.jsonl to add as base docs")
+    parser.add_argument("--base-limit", type=int, default=0)
     parser.add_argument("--vocab", type=int, default=30000)
     parser.add_argument("--semantic-weight", type=int, default=400)
     parser.add_argument("--group-bonus", type=int, default=0)
+    parser.add_argument("--abstain-threshold", type=float, default=0.45)
     args = parser.parse_args()
 
     paths = args.teacher or sorted(glob.glob(str(HERE / "data" / "teacher-pairs-*.jsonl")))
@@ -64,11 +73,13 @@ def main() -> None:
     print(f"teacher rows: {len(rows):,} from {len(paths)} files")
 
     docs: List[Dict] = []
+    seen_prompts = set()
     for row in rows.values():
         prompt = str(row["prompt_text"]).strip()
         answer = str(row["answer"]).strip()
         if not prompt or not answer:
             continue
+        seen_prompts.add(normalize_prompt(prompt))
         docs.append({
             "id": row.get("id"),
             "group": row.get("group", "other"),
@@ -79,6 +90,7 @@ def main() -> None:
         })
         paraphrase = str(row.get("paraphrase", "")).strip()
         if paraphrase:
+            seen_prompts.add(normalize_prompt(paraphrase))
             docs.append({
                 "id": row.get("id"),
                 "group": row.get("group", "other"),
@@ -87,7 +99,40 @@ def main() -> None:
                 "prompt": paraphrase,
                 "answer": answer,
             })
-    print(f"documents: {len(docs):,} (prompts + paraphrases)")
+    teacher_docs = len(docs)
+    print(f"teacher documents: {teacher_docs:,} (prompts + paraphrases)")
+
+    if args.base_pairs is not None:
+        added = 0
+        with args.base_pairs.open("r", encoding="utf-8") as handle:
+            for line in handle:
+                if args.base_limit and added >= args.base_limit:
+                    break
+                line = line.strip()
+                if not line:
+                    continue
+                row = json.loads(line)
+                prompt = str(row.get("prompt_text", "")).strip()
+                answer = str(row.get("response_text", "")).strip()
+                key = normalize_prompt(prompt)
+                if not prompt or not answer or key in seen_prompts:
+                    continue
+                if not (20 <= len(prompt) <= 2000):
+                    continue
+                seen_prompts.add(key)
+                source = str(row.get("source", "unknown"))
+                docs.append({
+                    "id": row.get("id") or f"base-{added}",
+                    "group": group_for(source, prompt),
+                    "source": source,
+                    "origin": "base",
+                    "prompt": prompt,
+                    "answer": answer,
+                })
+                added += 1
+        print(f"base documents: {added:,}")
+
+    print(f"documents: {len(docs):,} total")
 
     document_terms = [set(content_terms(doc["prompt"])) for doc in docs]
     frequency: Counter = Counter()
@@ -136,10 +181,13 @@ def main() -> None:
         "format": "chat-tree-retrieval",
         "version": 1,
         "created": date.today().isoformat(),
-        "model": "Qwen/Qwen2.5-7B-Instruct-GPTQ-Int4",
+        "model": "Qwen/Qwen2.5-7B-Instruct-GPTQ-Int4 + OpenHermes 2.5",
         "docs": len(out_docs),
+        "teacherDocs": teacher_docs,
+        "baseDocs": len(out_docs) - teacher_docs,
         "vocab": len(vocab),
         "bits": bits,
+        "abstainThreshold": args.abstain_threshold,
         "groups": dict(sorted(groups.items())),
         "stopwords": sorted(STOPWORDS),
         "idf": [idf.get(term, 1) for term in vocab],
@@ -148,9 +196,14 @@ def main() -> None:
         "groupCount": 3,
         "topK": 5,
         "paraphraseTop1": 0.903,
+        "retrievalEval": {
+            "unseenF1": 0.091,
+            "unseenF1AtConfidence04": 0.377,
+            "coverageAtConfidence04": 0.10,
+        },
         "notes": (
-            "Retrieval demo over Qwen2.5-7B-distilled answers. "
-            "No transformer runs in the browser."
+            "Retrieval over 10k OpenHermes pairs plus a Qwen2.5-7B-distilled "
+            "teacher corpus. No transformer runs in the browser."
         ),
     }
 

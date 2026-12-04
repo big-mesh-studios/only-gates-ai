@@ -49,7 +49,12 @@ The headline result and failure analysis are in [`REPORT.md`](REPORT.md).
 - `select_teacher_prompts.py` — stratified 1,200-prompt teacher set.
 - `merge_teacher_pairs.py` — merge answers/paraphrases into a retrieval corpus.
 - `compare_retrieval.py` — same-prompt before/after artifact comparison.
-- `build_chat_tree_demo.py` — builds the 2.3 MB browser Chat Tree asset.
+- `make_generalization_splits.py` — frozen unseen-prompt / paraphrase / OOD splits.
+- `retrieval_v2.py` — fields, stemming, Dice lexical, pooled or MaxSim semantic,
+  and abstention sweeps.
+- `merge_teacher_jsonl.py` — merge checkpointed teacher shards by prompt id.
+- `build_chat_tree_demo.py` — builds the browser Chat Tree asset (teacher-only
+  or hybrid with OpenHermes base pairs).
 - `run_phase1.sh` — tokenize → pair corpus → SA → eval prompts → retrieval.
 - `spike_sa.py` — Python SA + IDF + Word2Bits + retrieval mixture reference.
 - `scripts/chat_trie_teacher_colab.py` — Qwen-7B teacher runner (vLLM / bnb).
@@ -79,17 +84,27 @@ tok/s). On its own corpus, held-out paraphrases retrieve the original prompt
 83.6%, writing 76.6%). Merged into the 80k index it is only 1.4% of documents,
 so the 80k F1 stays ~0.17.
 
-The **Chat Tree** tab is the teacher corpus as a local demo: 2,373 prompt /
-paraphrase branches, a 9,315-word 256-bit Word2Bits vocabulary, lexical +
-XOR/popcount scoring, and **2.3 MB** of static assets. It is retrieval, not
-generation, and arbitrary prompts outside the 1,200 topics show near-misses.
+The shipped **Chat Tree** tab is a hybrid index: 10k OpenHermes pairs + 1,200
+teacher prompts and their paraphrases, **11,701 documents**, a 25,107-word
+256-bit Word2Bits vocabulary, lexical + XOR/popcount scoring, and **17.3 MB**
+of static assets. It is retrieval, not generation. A 0.45 confidence threshold
+makes it abstain instead of guessing; on the held-out teacher split, the
+high-confidence subset reaches ~0.45 token F1 at ~8% coverage.
+
+The teacher-only index (2,373 docs, 2.3 MB) is still the cleanest evaluation
+of the distillation step: 90.3% paraphrase hit@1.
 
 ```sh
 # Teacher prompts -> T4 (see the script docstring for the Colab CLI flow).
 python3 experiments/chat_trie/select_teacher_prompts.py --rows 1200
 
-# After downloading teacher-pairs-*.jsonl:
-python3 experiments/chat_trie/build_chat_tree_demo.py
+# Frozen unseen / paraphrase / OOD splits.
+python3 experiments/chat_trie/make_generalization_splits.py
+
+# After downloading teacher-pairs-*.jsonl, build the hybrid demo asset.
+python3 experiments/chat_trie/build_chat_tree_demo.py \
+  --base-pairs experiments/chat_trie/data/bench/base10k/pairs.jsonl \
+  --base-limit 10000
 # writes apps/only-gates-ai/public/models/chat-tree/
 ```
 
@@ -107,6 +122,18 @@ python3 experiments/chat_trie/make_eval_prompts.py
 
 The experiment uses a word-level tokenizer for speed. The final chat model
 should use the 32k byte-level BPE trained in a later phase.
+
+## Generalization work
+
+`GENERALIZATION_PLAN.md` tracks the next phase: frozen unseen-prompt splits,
+answer-side fields, stemming, token-level binary MaxSim, a larger checkpointed
+teacher set, and a learned integer reranker with abstention.
+
+First result: paraphrase retrieval is saturated (~91%), but held-out prompts
+retrieve poorly (unseen F1 ~0.08–0.09, group ~50%). Answer fields and stemming
+help precision, not unseen recall; data coverage and token-level matching are
+the next levers. The 5k teacher prompt pool is ready, with zero overlap against
+the held-out prompts.
 
 ## Next steps
 
